@@ -209,11 +209,16 @@ def chat():
 
 
 if __name__ == "__main__":
-    # host="0.0.0.0" makes this reachable from other devices on your Wi-Fi
-    # (your phone, etc.) — find this PC's LAN IP with `ipconfig` (look for
-    # "IPv4 Address") and visit http://<that-ip>:5000 from your phone.
-    # use_evalex=False turns off the debugger's interactive console, which
-    # would otherwise let anyone who can reach this app run Python on your
-    # machine if a page ever errors — fine on localhost, not once other
-    # devices can reach it.
-    app.run(host="0.0.0.0", port=5000, debug=True, use_evalex=False)
+    # Render assigns its own port via $PORT and expects the app to listen on
+    # it — a hardcoded port would silently mismatch what Render routes
+    # traffic to. Locally, nothing sets $PORT, so it falls back to 5000
+    # (find this PC's LAN IP with `ipconfig` to reach it from your phone).
+    port = int(os.environ.get("PORT", 5000))
+
+    # Render also sets $PORT, so its presence doubles as "am I running on
+    # Render" — used here to turn debug mode off in that case. Debug mode's
+    # traceback pages are fine for you alone on localhost, but showing a
+    # full Python stack trace (file paths, code) to anyone who hits an error
+    # on a real public deployment is an information leak, not a convenience.
+    is_deployed = "PORT" in os.environ
+    app.run(host="0.0.0.0", port=port, debug=not is_deployed, use_evalex=False)
