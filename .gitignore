@@ -1,7 +1,8 @@
-# Secrets and environment variables — never commit these. Env vars are set
-# directly in your shell (or in Render's dashboard later), never in a file.
+# Secrets and environment variables — never commit these. .env holds your
+# real values and stays local; .env.example (tracked) just shows the names.
 .env
 .env.*
+!.env.example
 
 # Old local database — contained real personal financial data before the
 # Supabase migration. Not needed once migrate_to_supabase.py has run.
@@ -17,3 +18,8 @@ venv/
 .vscode/
 .idea/
 .DS_Store
+
+# AI coding-tool skill/reference docs — local tooling config, not app code
+.agents/
+.claude/skills/
+skills-lock.json

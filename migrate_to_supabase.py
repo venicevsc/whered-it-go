@@ -4,7 +4,7 @@ local expenses.db (SQLite) into your new Supabase Postgres database, all
 under one account.
 
 Run this ONCE, after:
-  1. Setting DATABASE_URL (and the other Supabase env vars) in your shell
+  1. Setting DATABASE_URL (and the other Supabase env vars) in your .env file
   2. Signing up for your own account in the app itself (so the account exists)
   3. Finding your user id: Supabase dashboard -> Authentication -> Users ->
      copy the "User UID" next to your email
@@ -15,6 +15,9 @@ Usage:
 
 import sqlite3
 import sys
+
+from dotenv import load_dotenv
+load_dotenv()
 
 import database  # the new, Postgres-backed database.py
 

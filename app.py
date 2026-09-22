@@ -8,6 +8,9 @@ import os
 from collections import OrderedDict
 from datetime import datetime
 
+from dotenv import load_dotenv
+load_dotenv()  # loads .env if present, before anything below reads os.environ
+
 from flask import Flask, render_template, request, jsonify, redirect, url_for, session
 import database
 import categorize

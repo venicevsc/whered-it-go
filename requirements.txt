@@ -2,3 +2,4 @@ flask
 anthropic
 psycopg2-binary
 supabase
+python-dotenv
