@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>where'd it go?</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="auth-page">
+        <h1 class="app-title"><span class="app-title-text">where'd it go?</span></h1>
+        <div class="auth-card">
+            <h2 class="section-heading" style="margin-top:0">Log in</h2>
+            {% if error %}<p class="auth-error">{{ error }}</p>{% endif %}
+            <form method="POST" class="auth-form">
+                <input type="email" name="email" placeholder="Email" autocomplete="email" required>
+                <input type="password" name="password" placeholder="Password" autocomplete="current-password" required>
+                <button type="submit" class="btn-cute">Log in</button>
+            </form>
+            <p class="auth-switch">No account yet? <a href="{{ url_for('signup') }}">Sign up</a></p>
+        </div>
+    </div>
+</body>
+</html>

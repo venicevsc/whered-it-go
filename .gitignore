@@ -1,0 +1,19 @@
+# Secrets and environment variables — never commit these. Env vars are set
+# directly in your shell (or in Render's dashboard later), never in a file.
+.env
+.env.*
+
+# Old local database — contained real personal financial data before the
+# Supabase migration. Not needed once migrate_to_supabase.py has run.
+expenses.db
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Editor/OS cruft
+.vscode/
+.idea/
+.DS_Store

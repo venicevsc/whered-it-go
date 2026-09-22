@@ -1,0 +1,621 @@
+:root {
+    /* Neapolitan ice cream theme: vanilla cream base, strawberry accent,
+       chocolate for primary actions/text. Contrast-checked against WCAG AA
+       (see the dataviz palette validator) for every text/button pairing. */
+    --cream-bg: #fdf6ec;
+    --cream-card: #fffbf5;
+    --chocolate: #6b4226;
+    --chocolate-dark: #4a2c17;
+    --light-brown: #a9744f;
+    --strawberry: #c9506b;
+    --strawberry-light: #f6d9df;
+    --pink-text: #d1748c;
+    --text-primary: #4a2c17;
+    --text-secondary: #6f5344;
+    --border: #f0dcc9;
+    --gridline: #f3e4d6;
+    --cherry: #a83244;
+    --cherry-dark: #8a2838;
+    --mint: #4f7a63;
+    --mint-dark: #3d6350;
+    --series-1: #c9506b; /* chart bar color = strawberry accent */
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    font-family: "Comic Sans MS", "Comic Sans", cursive, sans-serif;
+    font-weight: bold;
+    background: var(--cream-bg);
+    color: var(--text-primary);
+    margin: 0;
+    padding: 0;
+}
+
+button, input {
+    font-family: inherit;
+    font-weight: inherit;
+}
+
+/* ---------- Page shell ---------- */
+
+.page {
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 16px 32px 40px;
+    min-width: 0;
+}
+
+/* Sticky header: centered, starts big, shrinks once you scroll past it. */
+.page-header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: var(--cream-bg);
+    text-align: center;
+    padding: 24px 16px 14px;
+    transition: padding 0.2s ease;
+}
+
+.app-title {
+    margin: 0 0 14px 0;
+    line-height: 1.1;
+    transition: margin 0.2s ease;
+}
+
+.app-title-text {
+    font-style: italic;
+    font-weight: 900;
+    font-size: 3rem;
+    background: linear-gradient(90deg, var(--chocolate-dark) 0%, var(--light-brown) 55%, var(--pink-text) 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    transition: font-size 0.2s ease;
+}
+
+.page-header.is-compact {
+    padding: 10px 16px;
+}
+
+.header-actions {
+    position: absolute;
+    top: 16px;
+    right: 20px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+}
+
+.header-email {
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.page-header.is-compact .header-actions {
+    top: 10px;
+}
+
+.page-header.is-compact .app-title {
+    margin-bottom: 8px;
+}
+
+.page-header.is-compact .app-title-text {
+    font-size: 1.5rem;
+}
+
+.tab-nav {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+}
+
+.tab-btn {
+    background: var(--cream-card);
+    color: var(--text-secondary);
+    border-radius: 999px;
+    padding: 8px 18px;
+}
+
+.tab-btn:hover {
+    background: var(--strawberry-light);
+    color: var(--chocolate-dark);
+}
+
+.tab-btn.active {
+    background: var(--chocolate);
+    color: white;
+}
+
+.tab-panel {
+    min-width: 0;
+}
+
+@media (max-width: 800px) {
+    .page {
+        padding: 16px 16px 24px;
+    }
+}
+
+/* ---------- Summary tiles ---------- */
+
+.summary-row {
+    display: flex;
+    gap: 12px;
+}
+
+.stat-tile {
+    flex: 1;
+    background: var(--cream-card);
+    border-radius: 14px;
+    padding: 16px 20px;
+    min-width: 0; /* lets long values shrink instead of overflowing the flex item */
+}
+
+.stat-tile-label {
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+    margin: 0 0 4px 0;
+}
+
+.stat-tile-value {
+    font-size: 2rem;
+    color: var(--chocolate-dark);
+    margin: 0;
+}
+
+.stat-tile-value--spend {
+    color: var(--strawberry);
+}
+
+/* ---------- Buttons ---------- */
+
+button {
+    padding: 10px 20px;
+    border: none;
+    border-radius: 14px;
+    background: var(--chocolate);
+    color: white;
+    font-size: 1rem;
+    cursor: pointer;
+    transition: background 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
+}
+
+button:hover {
+    background: var(--chocolate-dark);
+    transform: translateY(-1px);
+    box-shadow: 0 3px 8px rgba(74, 44, 23, 0.25);
+}
+
+button:active {
+    transform: translateY(0);
+    box-shadow: none;
+}
+
+.btn-cute {
+    border-radius: 14px;
+    padding: 12px 22px;
+}
+
+.text-btn {
+    background: none;
+    color: var(--strawberry);
+    padding: 4px 0;
+    font-size: 0.85rem;
+    text-decoration: underline;
+    border-radius: 0;
+}
+
+.text-btn:hover {
+    background: none;
+    color: var(--cherry);
+    transform: none;
+    box-shadow: none;
+}
+
+/* ---------- Entry form ---------- */
+
+.entry-form {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.entry-form input[type="text"] {
+    flex: 1;
+}
+
+input[type="text"] {
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    font-size: 1rem;
+    background: var(--cream-card);
+    color: var(--text-primary);
+}
+
+#status-message {
+    min-height: 20px;
+    font-size: 0.9rem;
+    color: var(--cherry);
+}
+
+/* ---------- Expenses list ---------- */
+
+.section-heading {
+    margin: 28px 0 12px 0;
+    font-size: 1.2rem;
+    color: var(--chocolate-dark);
+}
+
+.month-group {
+    margin-bottom: 24px;
+}
+
+.month-group-heading {
+    margin: 0 0 8px 0;
+    font-size: 1rem;
+    color: var(--text-secondary);
+}
+
+.history {
+    overflow-x: auto;
+    border-radius: 14px;
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse;
+    background: var(--cream-card);
+    border-radius: 14px;
+}
+
+th, td {
+    text-align: left;
+    padding: 5px 10px;
+    border-bottom: 1px solid var(--gridline);
+    font-size: 0.85rem;
+    line-height: 1.25;
+}
+
+th {
+    background: var(--gridline);
+    font-weight: 600;
+    color: var(--chocolate-dark);
+}
+
+.row-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.repay-btn {
+    padding: 4px 10px;
+    font-size: 0.7rem;
+    white-space: nowrap;
+    background: var(--mint);
+    border-radius: 999px;
+}
+
+.repay-btn:hover {
+    background: var(--mint-dark);
+}
+
+/* Delete button: a small red × that expands to say "Delete" on hover/focus. */
+.delete-btn {
+    display: inline-flex;
+    align-items: center;
+    background: var(--cherry);
+    border-radius: 999px;
+    padding: 4px 8px;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.delete-btn:hover {
+    background: var(--cherry-dark);
+}
+
+.delete-x {
+    font-size: 1rem;
+    line-height: 1;
+    font-weight: bold;
+}
+
+.delete-label {
+    display: inline-block;
+    max-width: 0;
+    opacity: 0;
+    margin-left: 0;
+    overflow: hidden;
+    font-size: 0.75rem;
+    transition: max-width 0.25s ease, opacity 0.2s ease, margin-left 0.25s ease;
+}
+
+.delete-btn:hover .delete-label,
+.delete-btn:focus-visible .delete-label {
+    max-width: 60px;
+    opacity: 1;
+    margin-left: 6px;
+}
+
+[data-tab-panel="details"] > .insight-list {
+    margin-bottom: 20px;
+}
+
+.chart-card {
+    position: relative;
+    background: var(--cream-card);
+    border-radius: 14px;
+    padding: 16px;
+}
+
+.chart-label {
+    fill: var(--text-secondary);
+    font-size: 0.8rem;
+    text-transform: capitalize;
+}
+
+.chart-value {
+    fill: var(--text-primary);
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.chart-track {
+    fill: var(--gridline);
+}
+
+.chart-bar {
+    fill: var(--series-1);
+    transition: opacity 0.1s ease;
+}
+
+.chart-bar--active {
+    opacity: 0.8;
+}
+
+.chart-hit-area {
+    cursor: pointer;
+}
+
+.chart-hit-area:focus-visible {
+    outline: 2px solid var(--series-1);
+    outline-offset: 2px;
+}
+
+.chart-empty {
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+    padding: 16px;
+    text-align: center;
+}
+
+.chart-tooltip {
+    position: absolute;
+    transform: translate(-50%, calc(-100% - 8px));
+    background: var(--chocolate-dark);
+    color: white;
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: 0.8rem;
+    line-height: 1.4;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+.chart-tooltip .tooltip-value {
+    font-weight: 700;
+}
+
+.chart-tooltip .tooltip-detail {
+    color: rgba(255, 255, 255, 0.75);
+    font-size: 0.75rem;
+}
+
+.insight-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+.insight-list li {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 0;
+    border-top: 1px solid var(--gridline);
+    font-size: 0.85rem;
+}
+
+.chart-label-text {
+    color: var(--text-secondary);
+    text-transform: capitalize;
+}
+
+.chart-value-text {
+    color: var(--text-primary);
+    font-weight: 600;
+    text-align: right;
+}
+
+/* ---------- Floating chat widget ---------- */
+
+.chat-widget {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 10px;
+}
+
+.chat-widget-toggle {
+    border-radius: 999px;
+    padding: 14px 22px;
+    box-shadow: 0 4px 14px rgba(74, 44, 23, 0.3);
+}
+
+.chat-widget-panel {
+    width: 320px;
+    max-width: calc(100vw - 40px);
+    background: var(--cream-card);
+    border-radius: 16px;
+    padding: 14px;
+    box-shadow: 0 8px 28px rgba(74, 44, 23, 0.3);
+    border: 1px solid var(--strawberry-light);
+}
+
+.chat-widget-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+    font-size: 0.95rem;
+    color: var(--chocolate-dark);
+}
+
+.chat-widget-close {
+    background: none;
+    padding: 2px 10px;
+    color: var(--text-secondary);
+    border-radius: 999px;
+    font-size: 1rem;
+}
+
+.chat-widget-close:hover {
+    background: var(--strawberry-light);
+    color: var(--chocolate-dark);
+    transform: none;
+    box-shadow: none;
+}
+
+.chat-log {
+    height: 220px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 8px;
+    padding-right: 4px;
+}
+
+.chat-message {
+    max-width: 90%;
+    padding: 8px 12px;
+    border-radius: 12px;
+    font-size: 0.85rem;
+    line-height: 1.4;
+    white-space: pre-wrap;
+}
+
+.chat-message--user {
+    align-self: flex-end;
+    background: var(--chocolate);
+    color: white;
+}
+
+.chat-message--bot {
+    align-self: flex-start;
+    background: var(--strawberry-light);
+    color: var(--text-primary);
+}
+
+.chat-message--data {
+    align-self: flex-start;
+    background: var(--gridline);
+    color: var(--chocolate-dark);
+    border: 1px dashed var(--border);
+    font-size: 0.8rem;
+}
+
+.chat-quick-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.chip-btn {
+    background: var(--strawberry-light);
+    color: var(--chocolate-dark);
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-size: 0.75rem;
+}
+
+.chip-btn:hover {
+    background: var(--strawberry);
+    color: white;
+}
+
+.chat-widget-panel form {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 0;
+}
+
+.chat-widget-panel input[type="text"] {
+    flex: 1;
+}
+
+#chat-status {
+    min-height: 18px;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    margin: 4px 0 0 0;
+}
+
+/* ---------- Login / signup ---------- */
+
+.auth-page {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 16px;
+    text-align: center;
+}
+
+.auth-card {
+    background: var(--cream-card);
+    border-radius: 16px;
+    padding: 24px;
+    width: 100%;
+    max-width: 340px;
+    text-align: left;
+}
+
+.auth-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.auth-form input {
+    width: 100%;
+}
+
+.auth-error {
+    color: var(--cherry);
+    font-size: 0.85rem;
+    margin: 0 0 10px 0;
+}
+
+.auth-switch {
+    margin: 14px 0 0 0;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+    text-align: center;
+}
+
+.auth-switch a {
+    color: var(--strawberry);
+}

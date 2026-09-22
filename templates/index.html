@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>where'd it go?</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <header class="page-header" id="page-header">
+        <form method="POST" action="{{ url_for('logout') }}" class="header-actions">
+            <span class="header-email">{{ user_email }}</span>
+            <button type="submit" class="text-btn">Log out</button>
+        </form>
+        <h1 class="app-title">
+            <span class="app-title-text">where'd it go?</span>
+        </h1>
+        <nav class="tab-nav">
+            <button type="button" class="tab-btn active" data-tab="home">Home</button>
+            <button type="button" class="tab-btn" data-tab="details">Details</button>
+        </nav>
+    </header>
+
+    <div class="page">
+        <section class="tab-panel" data-tab-panel="home">
+            <div class="summary-row">
+                <div class="stat-tile">
+                    <p class="stat-tile-label">Balance</p>
+                    <p class="stat-tile-value">${{ "%.2f"|format(balance) }}</p>
+                </div>
+                <div class="stat-tile">
+                    <p class="stat-tile-label">Expenses ({{ current_month_label }})</p>
+                    <p class="stat-tile-value stat-tile-value--spend">${{ "%.2f"|format(spent_this_month) }}</p>
+                </div>
+            </div>
+
+            <form id="add-form" class="entry-form">
+                <input type="text" id="expense-input" placeholder='e.g. "$50 dinner at Soothr"' autocomplete="off" required>
+                <button type="submit" class="btn-cute">Add</button>
+            </form>
+            <p id="status-message"></p>
+
+            <h2 class="section-heading">Spending by Category</h2>
+            <div class="chart-card">
+                <svg id="category-chart" role="img" aria-label="Spending by category"></svg>
+                <div id="category-chart-tooltip" class="chart-tooltip" hidden>
+                    <div class="tooltip-value"></div>
+                    <div class="tooltip-detail"></div>
+                </div>
+            </div>
+
+            <h2 class="section-heading">Recent Expenses</h2>
+            <div class="history">
+                <table>
+                    <thead>
+                        <tr><th>Date</th><th>Merchant</th><th>Category</th><th>Description</th><th>Amount</th><th>Net</th><th></th></tr>
+                    </thead>
+                    <tbody id="recent-expenses-body">
+                        {% for e in recent_expenses %}
+                        <tr class="{{ 'income-row' if e.type == 'income' else '' }}">
+                            <td>{{ e.date[5:] }}</td>
+                            <td>{{ e.merchant or "—" }}</td>
+                            <td>{{ e.category }}</td>
+                            <td>{{ e.description or "—" }}</td>
+                            <td>${{ "%.2f"|format(e.amount) }}</td>
+                            <td>${{ "%.2f"|format(e.net_amount) }}</td>
+                            <td>
+                                <div class="row-actions">
+                                    {% if e.net_amount > 0 %}
+                                    <button class="repay-btn" data-id="{{ e.id }}" data-owed="{{ e.net_amount }}">+ Payback</button>
+                                    {% endif %}
+                                    <button class="delete-btn" data-id="{{ e.id }}">
+                                        <span class="delete-x">×</span><span class="delete-label">Delete</span>
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="tab-panel" data-tab-panel="details" hidden>
+            <h2 class="section-heading">Net by Category (incl. income)</h2>
+            <ul id="totals-list" class="insight-list">
+                {% for category, total in totals.items() %}
+                <li><span class="chart-label-text">{{ category }}</span><span class="chart-value-text">${{ "%.2f"|format(total) }}</span></li>
+                {% endfor %}
+            </ul>
+
+            <h2 class="section-heading">All Expenses</h2>
+            {% for month_label, month_expenses in expenses_by_month %}
+            <div class="month-group">
+                <h3 class="month-group-heading">{{ month_label }}</h3>
+                <div class="history">
+                    <table>
+                        <thead>
+                            <tr><th>Date</th><th>Merchant</th><th>Category</th><th>Description</th><th>Amount</th><th>Net</th><th></th></tr>
+                        </thead>
+                        <tbody>
+                            {% for e in month_expenses %}
+                            <tr class="{{ 'income-row' if e.type == 'income' else '' }}">
+                                <td>{{ e.date[5:] }}</td>
+                                <td>{{ e.merchant or "—" }}</td>
+                                <td>{{ e.category }}</td>
+                                <td>{{ e.description or "—" }}</td>
+                                <td>${{ "%.2f"|format(e.amount) }}</td>
+                                <td>${{ "%.2f"|format(e.net_amount) }}</td>
+                                <td>
+                                    <div class="row-actions">
+                                        {% if e.net_amount > 0 %}
+                                        <button class="repay-btn" data-id="{{ e.id }}" data-owed="{{ e.net_amount }}">+ Payback</button>
+                                        {% endif %}
+                                        <button class="delete-btn" data-id="{{ e.id }}">
+                                            <span class="delete-x">×</span><span class="delete-label">Delete</span>
+                                        </button>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            {% endfor %}
+        </section>
+    </div>
+
+    <div class="chat-widget" id="chat-widget">
+        <button type="button" id="chat-widget-toggle" class="chat-widget-toggle">
+            💬 Ask about your spending
+        </button>
+        <div class="chat-widget-panel" id="chat-widget-panel" hidden>
+            <div class="chat-widget-header">
+                <span>Ask about your spending</span>
+                <button type="button" id="chat-widget-close" class="chat-widget-close" aria-label="Close chat">×</button>
+            </div>
+            <div id="chat-log" class="chat-log" role="log" aria-live="polite"></div>
+            <div class="chat-quick-actions">
+                <button type="button" id="highest-spend-btn" class="chip-btn">Highest spend</button>
+                <button type="button" id="month-comparison-btn" class="chip-btn">This month vs last</button>
+            </div>
+            <form id="chat-form">
+                <input type="text" id="chat-input" placeholder='e.g. "how can I cut back?"' autocomplete="off" required>
+                <button type="submit" class="btn-cute">Send</button>
+            </form>
+            <p id="chat-status"></p>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='script.js') }}"></script>
+    <script src="{{ url_for('static', filename='chart.js') }}"></script>
+    <script src="{{ url_for('static', filename='chat-widget.js') }}"></script>
+</body>
+</html>
