@@ -26,7 +26,11 @@
 }
 
 body {
-    font-family: "Comic Sans MS", "Comic Sans", cursive, sans-serif;
+    /* "Comic Sans MS" is a Windows/Mac system font with no equivalent on
+       phones — Comic Neue is a proper web font (loaded via Google Fonts in
+       <head>) with essentially the same look, so it renders consistently
+       on every device instead of silently falling back on mobile. */
+    font-family: "Comic Neue", "Comic Sans MS", "Comic Sans", cursive, sans-serif;
     font-weight: bold;
     background: var(--cream-bg);
     color: var(--text-primary);
