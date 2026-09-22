@@ -33,11 +33,15 @@ def sign_up(email, password):
 
 
 def sign_in(email, password):
-    """Verify credentials against Supabase Auth. Returns (user_id, error_message)."""
+    """Verify credentials against Supabase Auth. Returns (user_id, error_message).
+
+    Surfaces Supabase's actual error text (e.g. "Email not confirmed") rather
+    than a blanket "wrong password" — for a small personal app, an accurate
+    error beats hiding it for user-enumeration reasons a bank login worries about."""
     try:
         result = supabase.auth.sign_in_with_password({"email": email, "password": password})
-    except Exception:
-        return None, "Incorrect email or password."
+    except Exception as e:
+        return None, str(e) or "Incorrect email or password."
     if result.user is None:
         return None, "Incorrect email or password."
     return result.user.id, None
