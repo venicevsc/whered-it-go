@@ -10,6 +10,28 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
+    {# One expense row, used by both the Recent list and the per-month lists. #}
+    {% macro expense_row(e) %}
+    <tr class="{{ 'income-row' if e.type == 'income' else '' }}">
+        <td>{{ e.date[5:] }}</td>
+        <td>{{ e.merchant or "—" }}</td>
+        <td>{{ e.category }}{% if e.subcategory %}<span class="sub-tag">· {{ e.subcategory }}</span>{% endif %}</td>
+        <td>{{ e.description or "—" }}{% if e.purpose %}<span class="purpose-tag">→ {{ e.purpose }}</span>{% endif %}</td>
+        <td>${{ "%.2f"|format(e.amount) }}</td>
+        <td>${{ "%.2f"|format(e.net_amount) }}</td>
+        <td>
+            <div class="row-actions">
+                {% if e.net_amount > 0 %}
+                <button class="repay-btn" data-id="{{ e.id }}" data-owed="{{ e.net_amount }}">+ Payback</button>
+                {% endif %}
+                <button class="delete-btn" data-id="{{ e.id }}">
+                    <span class="delete-x">×</span><span class="delete-label">Delete</span>
+                </button>
+            </div>
+        </td>
+    </tr>
+    {% endmacro %}
+
     <header class="page-header" id="page-header">
         <form method="POST" action="{{ url_for('logout') }}" class="header-actions">
             <span class="header-email">{{ user_email }}</span>
@@ -59,26 +81,7 @@
                         <tr><th>Date</th><th>Merchant</th><th>Category</th><th>Description</th><th>Amount</th><th>Net</th><th></th></tr>
                     </thead>
                     <tbody id="recent-expenses-body">
-                        {% for e in recent_expenses %}
-                        <tr class="{{ 'income-row' if e.type == 'income' else '' }}">
-                            <td>{{ e.date[5:] }}</td>
-                            <td>{{ e.merchant or "—" }}</td>
-                            <td>{{ e.category }}</td>
-                            <td>{{ e.description or "—" }}</td>
-                            <td>${{ "%.2f"|format(e.amount) }}</td>
-                            <td>${{ "%.2f"|format(e.net_amount) }}</td>
-                            <td>
-                                <div class="row-actions">
-                                    {% if e.net_amount > 0 %}
-                                    <button class="repay-btn" data-id="{{ e.id }}" data-owed="{{ e.net_amount }}">+ Payback</button>
-                                    {% endif %}
-                                    <button class="delete-btn" data-id="{{ e.id }}">
-                                        <span class="delete-x">×</span><span class="delete-label">Delete</span>
-                                    </button>
-                                </div>
-                            </td>
-                        </tr>
-                        {% endfor %}
+                        {% for e in recent_expenses %}{{ expense_row(e) }}{% endfor %}
                     </tbody>
                 </table>
             </div>
@@ -92,6 +95,30 @@
                 {% endfor %}
             </ul>
 
+            <h2 class="section-heading">What getting there costs</h2>
+            {% if activity_costs %}
+            <div class="history">
+                <table>
+                    <thead>
+                        <tr><th>Activity</th><th>Spent there</th><th>Getting there</th><th>Trips</th><th>Total</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for a in activity_costs %}
+                        <tr>
+                            <td>{{ a.category }}{% if a.purposes %}<span class="sub-tag">· {{ a.purposes.keys()|join(", ") }}</span>{% endif %}</td>
+                            <td>${{ "%.2f"|format(a.spent_there) }}</td>
+                            <td>${{ "%.2f"|format(a.getting_there) }}</td>
+                            <td>{{ a.trips }}</td>
+                            <td>${{ "%.2f"|format(a.total) }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p class="hint">Log a trip with where it's going, like "$6 round trip subway to pilates", and this will show what getting to each thing costs on top of the thing itself.</p>
+            {% endif %}
+
             <h2 class="section-heading">All Expenses</h2>
             {% for month_label, month_expenses in expenses_by_month %}
             <div class="month-group">
@@ -102,26 +129,7 @@
                             <tr><th>Date</th><th>Merchant</th><th>Category</th><th>Description</th><th>Amount</th><th>Net</th><th></th></tr>
                         </thead>
                         <tbody>
-                            {% for e in month_expenses %}
-                            <tr class="{{ 'income-row' if e.type == 'income' else '' }}">
-                                <td>{{ e.date[5:] }}</td>
-                                <td>{{ e.merchant or "—" }}</td>
-                                <td>{{ e.category }}</td>
-                                <td>{{ e.description or "—" }}</td>
-                                <td>${{ "%.2f"|format(e.amount) }}</td>
-                                <td>${{ "%.2f"|format(e.net_amount) }}</td>
-                                <td>
-                                    <div class="row-actions">
-                                        {% if e.net_amount > 0 %}
-                                        <button class="repay-btn" data-id="{{ e.id }}" data-owed="{{ e.net_amount }}">+ Payback</button>
-                                        {% endif %}
-                                        <button class="delete-btn" data-id="{{ e.id }}">
-                                            <span class="delete-x">×</span><span class="delete-label">Delete</span>
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
-                            {% endfor %}
+                            {% for e in month_expenses %}{{ expense_row(e) }}{% endfor %}
                         </tbody>
                     </table>
                 </div>
@@ -143,9 +151,10 @@
             <div class="chat-quick-actions">
                 <button type="button" id="highest-spend-btn" class="chip-btn">Highest spend</button>
                 <button type="button" id="month-comparison-btn" class="chip-btn">This month vs last</button>
+                <button type="button" id="activity-costs-btn" class="chip-btn">Getting there costs</button>
             </div>
             <form id="chat-form">
-                <input type="text" id="chat-input" placeholder='e.g. "how can I cut back?"' autocomplete="off" required>
+                <input type="text" id="chat-input" placeholder='e.g. "how much do I spend on groceries?"' autocomplete="off" required>
                 <button type="submit" class="btn-cute">Send</button>
             </form>
             <p id="chat-status"></p>

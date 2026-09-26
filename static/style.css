@@ -270,6 +270,31 @@ input[type="text"] {
     border-radius: 14px;
 }
 
+/* Small notes inside a table cell: the subcategory after the category, and
+   where a trip was headed after its description. */
+.sub-tag {
+    margin-left: 4px;
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+}
+
+.purpose-tag {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: var(--strawberry-light);
+    color: var(--chocolate-dark);
+    font-size: 0.7rem;
+    white-space: nowrap;
+}
+
+.hint {
+    margin: 0 0 8px 0;
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+}
+
 table {
     width: 100%;
     border-collapse: collapse;

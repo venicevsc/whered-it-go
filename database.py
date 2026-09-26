@@ -16,6 +16,27 @@ import psycopg2.extras
 
 DATABASE_URL = os.environ.get("DATABASE_URL")
 
+# The categories every account starts with. They're copied into the
+# `categories` table the first time a user needs them and are that user's own
+# data from then on. Format: {category: (hint the AI parser reads, [subcategories])}
+DEFAULT_CATEGORIES = {
+    "food": ("groceries and restaurants — always food, even though groceries are also 'necessary'",
+             ["groceries", "restaurants", "coffee", "delivery"]),
+    "transport": ("subway, bus, trains, Uber/Lyft/taxis, flights",
+                  ["transit", "rideshare", "travel"]),
+    "fitness": ("pilates, gym, ClassPass and other fitness classes",
+                ["classes", "gym", "gear"]),
+    "entertainment": ("concerts, shows, bars, parties, activities",
+                      ["events", "nightlife", "activities"]),
+    "shopping": ("discretionary purchases (clothes, gadgets, decor)",
+                 ["clothing", "electronics", "decor"]),
+    "necessities": ("required for school/life admin (notebooks, textbooks, toiletries, laundry, home and kitchen items)",
+                    ["school", "toiletries", "household"]),
+    "bills": ("rent, storage, phone, subscriptions",
+              ["rent", "phone", "subscriptions"]),
+    "other": ("anything that fits nowhere else", []),
+}
+
 
 def get_connection():
     """One connection per call, same simple pattern as the old sqlite3
@@ -25,8 +46,9 @@ def get_connection():
 
 
 def init_db():
-    """Create the expenses table if it doesn't already exist.
-    Called once when the app starts up.
+    """Create or upgrade the schema. Runs at every startup, so everything
+    here is idempotent and additive (IF NOT EXISTS) — it never drops or
+    rewrites existing data, and it's safe to run against a live database.
 
     user_id references Supabase's own auth.users table — Supabase Auth
     manages that table for us, we just point at it."""
@@ -47,10 +69,47 @@ def init_db():
                 created_at TEXT NOT NULL
             )
         """)
+        # Added after launch: a finer-grained label within the category
+        # (food -> groceries), and for trips what they were FOR (a subway ride
+        # "to pilates" gets purpose "pilates", purpose_category "fitness").
+        cur.execute("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS subcategory TEXT")
+        cur.execute("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS purpose TEXT")
+        cur.execute("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS purpose_category TEXT")
+        # Every query filters by user_id and sorts by date; a foreign key
+        # column isn't indexed automatically in Postgres.
+        cur.execute("CREATE INDEX IF NOT EXISTS expenses_user_date_idx ON expenses (user_id, date DESC)")
+
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS categories (
+                id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                parent TEXT,
+                description TEXT,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+        """)
+        # parent is NULL for top-level categories, and NULLs never collide in a
+        # plain UNIQUE constraint, so coalesce it. Leading with user_id also
+        # indexes the foreign key.
+        cur.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS categories_user_name_parent_key
+            ON categories (user_id, name, COALESCE(parent, ''))
+        """)
+
+        # Supabase exposes the public schema over its REST API, where the
+        # publishable/anon key (which isn't a secret) is enough to reach any
+        # table that doesn't have row level security. With RLS on and no
+        # policies, that API can't read or write these tables at all; this
+        # app connects as the table owner (DATABASE_URL), which bypasses RLS
+        # and stays scoped to one user by the user_id filters in this file.
+        cur.execute("ALTER TABLE expenses ENABLE ROW LEVEL SECURITY")
+        cur.execute("ALTER TABLE categories ENABLE ROW LEVEL SECURITY")
     conn.close()
 
 
-def add_expense(user_id, raw_input, amount, category, description, merchant, type='expense', date=None):
+def add_expense(user_id, raw_input, amount, category, description, merchant, type='expense',
+                date=None, subcategory=None, purpose=None, purpose_category=None):
     """Insert one expense row for this user. `date` defaults to today if not given."""
     if date is None:
         date = datetime.now().strftime("%Y-%m-%d")
@@ -59,9 +118,11 @@ def add_expense(user_id, raw_input, amount, category, description, merchant, typ
     with conn, conn.cursor() as cur:
         cur.execute(
             """INSERT INTO expenses
-               (user_id, raw_input, amount, description, type, category, merchant, reimbursed_amount, date, created_at)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, 0, %s, %s)""",
-            (user_id, raw_input, amount, description, type, category, merchant, date, datetime.now().isoformat()),
+               (user_id, raw_input, amount, description, type, category, subcategory,
+                merchant, purpose, purpose_category, reimbursed_amount, date, created_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, %s, %s)""",
+            (user_id, raw_input, amount, description, type, category, subcategory,
+             merchant, purpose, purpose_category, date, datetime.now().isoformat()),
         )
     conn.close()
 
@@ -137,3 +198,39 @@ def get_balance(user_id):
         row = cur.fetchone()
     conn.close()
     return row[0] or 0
+
+
+def get_categories(user_id):
+    """This user's expense categories as
+    {category: {"description": str, "subcategories": [str, ...]}}, in the order
+    they were created. A user with none yet gets the defaults copied in first,
+    which also covers accounts that existed before categories were stored."""
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        select = "SELECT name, parent, description FROM categories WHERE user_id = %s ORDER BY id"
+        cur.execute(select, (user_id,))
+        rows = cur.fetchall()
+        if not rows:
+            for name, (description, subcategories) in DEFAULT_CATEGORIES.items():
+                cur.execute(
+                    "INSERT INTO categories (user_id, name, parent, description) "
+                    "VALUES (%s, %s, NULL, %s) ON CONFLICT DO NOTHING",
+                    (user_id, name, description),
+                )
+                for sub in subcategories:
+                    cur.execute(
+                        "INSERT INTO categories (user_id, name, parent) "
+                        "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
+                        (user_id, sub, name),
+                    )
+            cur.execute(select, (user_id,))
+            rows = cur.fetchall()
+    conn.close()
+
+    taxonomy = {}
+    for name, parent, description in rows:
+        if parent is None:
+            taxonomy.setdefault(name, {"description": "", "subcategories": []})["description"] = description or ""
+        else:
+            taxonomy.setdefault(parent, {"description": "", "subcategories": []})["subcategories"].append(name)
+    return taxonomy

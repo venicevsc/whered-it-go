@@ -97,6 +97,7 @@ def index():
         totals=totals,
         balance=balance,
         spent_this_month=spent_this_month,
+        activity_costs=analytics.get_activity_costs(user_id),
         current_month_label=datetime.now().strftime("%B"),
         user_email=session.get("user_email"),
     )
@@ -113,7 +114,7 @@ def add():
         return jsonify({"error": "No input provided"}), 400
 
     try:
-        parsed = categorize.parse_expense(raw_input)
+        parsed = categorize.parse_expense(raw_input, database.get_categories(user_id))
     except NotImplementedError:
         return jsonify({"error": "categorize.parse_expense() isn't implemented yet!"}), 501
     except Exception as e:
@@ -124,9 +125,12 @@ def add():
         raw_input=raw_input,
         amount=parsed["amount"],
         category=parsed["category"],
+        subcategory=parsed.get("subcategory"),
         merchant=parsed.get("merchant"),
         description=parsed.get("description"),
         type=parsed.get("type", "expense"),
+        purpose=parsed.get("purpose"),
+        purpose_category=parsed.get("purpose_category"),
     )
     return jsonify({"success": True, "parsed": parsed})
 
@@ -181,6 +185,14 @@ def api_highest_spend():
     """Returns the single largest transaction per category. A plain data
     lookup, not an AI call — no API cost to hit this button."""
     return jsonify(analytics.get_highest_spend_by_category(auth.current_user_id()))
+
+
+@app.route("/api/activity-costs")
+@auth.login_required_api
+def api_activity_costs():
+    """Returns what getting to each kind of activity costs (transport tagged
+    with what the trip was for). A plain aggregation — no API cost."""
+    return jsonify(analytics.get_activity_costs(auth.current_user_id()))
 
 
 @app.route("/api/month-comparison")

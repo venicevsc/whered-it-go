@@ -3,12 +3,12 @@
 // analytics data (category averages, anomalies, monthly trend) instead of
 // generic advice, then appends both sides of the exchange to the log.
 //
-// The two quick-action chips ("Highest spend", "This month vs last month")
-// deliberately do NOT go through /chat or Claude — they hit the same plain
-// data endpoints the old sidebar buttons used (/api/highest-spend,
-// /api/month-comparison), format the JSON into text locally, and drop it
-// into the log as a "data" message. Free, instant, and visually distinct
-// from an actual AI reply so it's never confused for one.
+// The quick-action chips ("Highest spend", "This month vs last month",
+// "Getting there costs") deliberately do NOT go through /chat or Claude —
+// they hit plain data endpoints (/api/highest-spend, /api/month-comparison,
+// /api/activity-costs), format the JSON into text locally, and drop it into
+// the log as a "data" message. Free, instant, and visually distinct from an
+// actual AI reply so it's never confused for one.
 //
 // The conversation is remembered in this browser via localStorage, purely
 // as a per-device convenience (so a refresh doesn't wipe it) — it's never
@@ -20,6 +20,7 @@ const chatLog = document.getElementById("chat-log");
 const chatStatus = document.getElementById("chat-status");
 const highestSpendBtn = document.getElementById("highest-spend-btn");
 const monthComparisonBtn = document.getElementById("month-comparison-btn");
+const activityCostsBtn = document.getElementById("activity-costs-btn");
 const chatWidgetToggle = document.getElementById("chat-widget-toggle");
 const chatWidgetPanel = document.getElementById("chat-widget-panel");
 const chatWidgetClose = document.getElementById("chat-widget-close");
@@ -107,6 +108,18 @@ function formatMonthComparison(data) {
     return header + "\n" + lines.join("\n");
 }
 
+function formatActivityCosts(costs) {
+    if (costs.length === 0) {
+        return 'No trips tagged yet. Log one like "$6 round trip subway to pilates" and this will show what getting there costs.';
+    }
+    const lines = costs.map((a) => {
+        const trips = `${a.trips} trip${a.trips === 1 ? "" : "s"}`;
+        return `${a.category}: $${a.getting_there.toFixed(2)} getting there (${trips}) + ` +
+            `$${a.spent_there.toFixed(2)} on the thing itself = $${a.total.toFixed(2)}`;
+    });
+    return "What getting there costs:\n" + lines.join("\n");
+}
+
 async function runQuickAction(button, endpoint, formatter) {
     button.disabled = true;
     try {
@@ -128,6 +141,12 @@ if (highestSpendBtn) {
 if (monthComparisonBtn) {
     monthComparisonBtn.addEventListener("click", () =>
         runQuickAction(monthComparisonBtn, "/api/month-comparison", formatMonthComparison)
+    );
+}
+
+if (activityCostsBtn) {
+    activityCostsBtn.addEventListener("click", () =>
+        runQuickAction(activityCostsBtn, "/api/activity-costs", formatActivityCosts)
     );
 }
 

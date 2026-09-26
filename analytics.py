@@ -234,6 +234,203 @@ def get_month_comparison(user_id):
     }
 
 
+def get_activity_costs(user_id):
+    """What it costs to get to the things you spend on. Trips carry a
+    `purpose_category` (a subway ride "to pilates" -> "fitness"), so each
+    activity's own spending can sit next to the travel spending it causes.
+
+    Returns a list, biggest getting-there cost first:
+        [{"category", "spent_there", "getting_there", "total", "trips",
+          "purposes": {purpose: amount}}]
+    Only categories that at least one trip was tagged with appear.
+    """
+    rows = _expense_rows(user_id)
+    spent_there = defaultdict(float)
+    for e in rows:
+        spent_there[e["category"]] += e["net_amount"]
+
+    trips = {}
+    for e in rows:
+        target = e.get("purpose_category")
+        if not target or target == e["category"]:
+            continue
+        t = trips.setdefault(target, {"getting_there": 0.0, "trips": 0, "purposes": defaultdict(float)})
+        t["getting_there"] += e["net_amount"]
+        t["trips"] += 1
+        if e.get("purpose"):
+            t["purposes"][e["purpose"]] += e["net_amount"]
+
+    result = []
+    for target, t in trips.items():
+        direct = spent_there.get(target, 0.0)
+        result.append({
+            "category": target,
+            "spent_there": round(direct, 2),
+            "getting_there": round(t["getting_there"], 2),
+            "total": round(direct + t["getting_there"], 2),
+            "trips": t["trips"],
+            "purposes": {
+                p: round(v, 2)
+                for p, v in sorted(t["purposes"].items(), key=lambda kv: kv[1], reverse=True)
+            },
+        })
+    result.sort(key=lambda a: a["getting_there"], reverse=True)
+    return result
+
+
+QUERY_GROUPS = ("category", "subcategory", "merchant", "purpose", "month", "week")
+MAX_GROUPS = 12
+
+
+def _to_day(text, field):
+    try:
+        return datetime.strptime(text, "%Y-%m-%d").date()
+    except ValueError:
+        raise ValueError(f"{field} must be YYYY-MM-DD, got {text!r}")
+
+
+def _blank_to_none(value):
+    value = (value or "").strip()
+    return value or None
+
+
+def _keyword_forms(keyword):
+    """The keyword plus its singular/plural forms, so "grocery" finds
+    "groceries", "party" finds "parties" and "ubers" finds "uber". Matching is
+    a substring test, which already covers a word plus a longer ending, so the
+    only forms worth adding are the ones whose spelling changes (y <-> ies) and
+    the shorter singular of a plural."""
+    word = keyword.strip().lower()
+    forms = {word}
+    if word.endswith("ies") and len(word) > 4:
+        forms.add(word[:-3] + "y")      # groceries -> grocery, parties -> party
+    elif word.endswith("y") and len(word) > 3:
+        forms.add(word[:-1] + "ies")    # grocery -> groceries, party -> parties
+    if word.endswith("es") and len(word) > 4:
+        forms.add(word[:-2])            # classes -> class
+    if word.endswith("s") and len(word) > 3:
+        forms.add(word[:-1])            # ubers -> uber
+    return forms
+
+
+def query_spending(user_id, category=None, subcategory=None, merchant=None, purpose=None,
+                   keyword=None, start_date=None, end_date=None, group_by=None, kind="expense"):
+    """Sum, count and break down this user's transactions that match every
+    filter given. This is what the chatbot calls for "how much do I spend on
+    groceries?" or "how many ubers?" — the arithmetic happens here, in code,
+    so the AI only has to read the answer.
+
+    category/subcategory: exact match (case-insensitive).
+    merchant/purpose: partial match.
+    keyword: partial match across subcategory, description, merchant, purpose
+        and the original text, so it also finds transactions logged before
+        subcategories existed. Singular and plural forms both match.
+    start_date/end_date: "YYYY-MM-DD", inclusive.
+    group_by: one of QUERY_GROUPS, adds a per-group breakdown.
+    kind: "expense" (net of reimbursements) or "income".
+
+    Averages per week/month are over the days tracked in the window (from the
+    later of start_date and the user's first transaction to end_date or today),
+    and `window.days` is returned so a short window can be flagged as rough.
+    """
+    if kind not in ("expense", "income"):
+        raise ValueError("kind must be 'expense' or 'income'")
+    if group_by is not None and group_by not in QUERY_GROUPS:
+        raise ValueError(f"group_by must be one of {', '.join(QUERY_GROUPS)}")
+
+    category, subcategory = _blank_to_none(category), _blank_to_none(subcategory)
+    merchant, purpose, keyword = _blank_to_none(merchant), _blank_to_none(purpose), _blank_to_none(keyword)
+    start = _to_day(start_date, "start_date") if _blank_to_none(start_date) else None
+    end = _to_day(end_date, "end_date") if _blank_to_none(end_date) else None
+    if start and end and end < start:
+        raise ValueError("end_date is before start_date")
+
+    everything = database.get_all_expenses(user_id)
+    amount_of = (lambda e: e["amount"]) if kind == "income" else (lambda e: e["net_amount"])
+
+    words = _keyword_forms(keyword) if keyword else None
+
+    matches = []
+    for e in everything:
+        if e["type"] != kind:
+            continue
+        if start and e["date"] < start.isoformat():
+            continue
+        if end and e["date"] > end.isoformat():
+            continue
+        if category and (e["category"] or "").lower() != category.lower():
+            continue
+        if subcategory and (e.get("subcategory") or "").lower() != subcategory.lower():
+            continue
+        if merchant and merchant.lower() not in (e["merchant"] or "").lower():
+            continue
+        if purpose and purpose.lower() not in (e.get("purpose") or "").lower():
+            continue
+        if words:
+            haystack = " ".join(
+                str(e.get(field) or "")
+                for field in ("subcategory", "description", "merchant", "purpose", "raw_input")
+            ).lower()
+            if not any(w in haystack for w in words):
+                continue
+        matches.append(e)
+
+    today = datetime.now().date()
+    first_day = min((_to_day(e["date"], "date") for e in everything), default=today)
+    window_start = max(start, first_day) if start else first_day
+    window_end = min(end, today) if end else today
+    days = max((window_end - window_start).days + 1, 1)
+
+    total = sum(amount_of(e) for e in matches)
+    result = {
+        "filters": {k: v for k, v in {
+            "category": category, "subcategory": subcategory, "merchant": merchant,
+            "purpose": purpose, "keyword": keyword, "start_date": start_date or None,
+            "end_date": end_date or None, "kind": kind,
+        }.items() if v},
+        "total": round(total, 2),
+        "count": len(matches),
+        "average_per_transaction": round(total / len(matches), 2) if matches else 0,
+        "window": {"start": window_start.isoformat(), "end": window_end.isoformat(), "days": days},
+        "avg_per_week": round(total / days * 7, 2),
+        "avg_per_month": round(total / days * 30.44, 2),
+        "recent": [
+            {"date": e["date"], "merchant": e["merchant"], "description": e["description"],
+             "amount": round(amount_of(e), 2)}
+            for e in matches[:5]
+        ],
+    }
+
+    if group_by:
+        def group_key(e):
+            if group_by == "category":
+                return e["category"]
+            if group_by == "subcategory":
+                return e.get("subcategory") or "(none)"
+            if group_by == "merchant":
+                return e["merchant"] or "(none)"
+            if group_by == "purpose":
+                return e.get("purpose") or "(none)"
+            if group_by == "month":
+                return e["date"][:7]
+            day = _to_day(e["date"], "date")  # week -> the Monday it starts on
+            return (day - timedelta(days=day.weekday())).isoformat()
+
+        buckets = defaultdict(lambda: [0.0, 0])
+        for e in matches:
+            bucket = buckets[group_key(e)]
+            bucket[0] += amount_of(e)
+            bucket[1] += 1
+        if group_by in ("month", "week"):
+            ordered = sorted(buckets.items())[-MAX_GROUPS:]  # chronological, most recent kept
+        else:
+            ordered = sorted(buckets.items(), key=lambda kv: kv[1][0], reverse=True)[:MAX_GROUPS]
+        result["group_by"] = group_by
+        result["groups"] = [{"key": k, "total": round(v[0], 2), "count": v[1]} for k, v in ordered]
+
+    return result
+
+
 def get_spending_insights(user_id):
     """Top-level bundle: everything the dashboard and chatbot need in one
     call, so neither has to re-derive it from raw rows."""
