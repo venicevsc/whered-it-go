@@ -648,3 +648,195 @@ th {
 .auth-switch a {
     color: var(--strawberry);
 }
+
+/* ---------- Budgets ---------- */
+
+.budgets-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+.budget-card {
+    background: var(--cream-card);
+    border-radius: 14px;
+    padding: 14px 16px;
+}
+
+.budget-summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+    background: none;
+    padding: 0 0 8px 0;
+    color: var(--text-primary);
+    text-align: left;
+}
+
+.budget-summary:hover {
+    background: none;
+    transform: none;
+    box-shadow: none;
+    color: var(--strawberry);
+}
+
+.budget-name {
+    font-size: 1rem;
+    text-transform: capitalize;
+}
+
+.budget-amounts {
+    font-size: 0.9rem;
+    color: var(--text-secondary);
+}
+
+.budget-bar-track {
+    height: 10px;
+    border-radius: 999px;
+    background: var(--gridline);
+    overflow: hidden;
+}
+
+.budget-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--mint);
+}
+
+.budget-bar-fill--warn {
+    background: var(--light-brown);
+}
+
+.budget-bar-fill--over {
+    background: var(--cherry);
+}
+
+.budget-card-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 6px;
+}
+
+.budget-remaining {
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+}
+
+.budget-breakdown {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--gridline);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: center;
+    justify-content: center;
+}
+
+.donut-wrap {
+    position: relative;
+    flex-shrink: 0;
+}
+
+.donut-track {
+    fill: none;
+    stroke: var(--gridline);
+}
+
+.donut-arc {
+    fill: none;
+    cursor: pointer;
+}
+
+.donut-arc:focus-visible {
+    outline: 2px solid var(--chocolate-dark);
+    outline-offset: 2px;
+}
+
+.donut-center-label {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1rem;
+    font-weight: bold;
+    color: var(--chocolate-dark);
+}
+
+.donut-legend {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.donut-legend li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.85rem;
+}
+
+.donut-swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 999px;
+    flex-shrink: 0;
+}
+
+/* ---------- Category management ---------- */
+
+.categories-manager {
+    margin-bottom: 12px;
+}
+
+.category-group {
+    margin-bottom: 14px;
+}
+
+.category-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+}
+
+.category-row--sub {
+    padding-left: 16px;
+    border-left: 2px solid var(--gridline);
+    margin-left: 4px;
+}
+
+.category-name {
+    flex: 1;
+    text-transform: capitalize;
+    font-size: 0.9rem;
+}
+
+.subcategory-list {
+    margin-top: 2px;
+}
+
+.add-subcategory-form {
+    display: flex;
+    gap: 6px;
+    padding: 6px 0 6px 20px;
+    margin-bottom: 0;
+}
+
+.add-subcategory-input {
+    flex: 1;
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-size: 0.8rem;
+    background: var(--cream-bg);
+    color: var(--text-primary);
+}

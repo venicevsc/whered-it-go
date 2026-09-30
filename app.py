@@ -11,6 +11,7 @@ from datetime import datetime
 from dotenv import load_dotenv
 load_dotenv()  # loads .env if present, before anything below reads os.environ
 
+import psycopg2.errors
 from flask import Flask, render_template, request, jsonify, redirect, url_for, session
 import database
 import categorize
@@ -98,6 +99,8 @@ def index():
         balance=balance,
         spent_this_month=spent_this_month,
         activity_costs=analytics.get_activity_costs(user_id),
+        categories=database.get_categories(user_id),
+        budget_status=analytics.get_budget_status(user_id),
         current_month_label=datetime.now().strftime("%B"),
         user_email=session.get("user_email"),
     )
@@ -201,6 +204,94 @@ def api_month_comparison():
     """Returns this month vs last month, overall and per category. Another
     plain aggregation — no API cost to hit this button."""
     return jsonify(analytics.get_month_comparison(auth.current_user_id()))
+
+
+@app.route("/api/categories")
+@auth.login_required_api
+def api_categories():
+    """Returns this user's category/subcategory taxonomy as JSON."""
+    return jsonify(database.get_categories(auth.current_user_id()))
+
+
+@app.route("/api/categories", methods=["POST"])
+@auth.login_required_api
+def api_add_category():
+    """Add a top-level category (no 'parent') or a subcategory (pass its
+    parent's name). A no-op, not an error, if it already exists."""
+    name = (request.json.get("name") or "").strip()
+    parent = (request.json.get("parent") or "").strip() or None
+    if not name:
+        return jsonify({"error": "Name is required"}), 400
+    added = database.add_category(auth.current_user_id(), name, parent=parent)
+    return jsonify({"success": True, "added": added})
+
+
+@app.route("/api/categories/<name>", methods=["PATCH"])
+@auth.login_required_api
+def api_rename_category(name):
+    """Rename a category or subcategory (pass 'parent' in the body to target
+    a subcategory) and relabel every expense that used the old name."""
+    new_name = (request.json.get("new_name") or "").strip()
+    parent = (request.json.get("parent") or "").strip() or None
+    if not new_name:
+        return jsonify({"error": "new_name is required"}), 400
+    try:
+        renamed = database.rename_category(auth.current_user_id(), name, new_name, parent=parent)
+    except psycopg2.errors.UniqueViolation:
+        return jsonify({"error": f'"{new_name}" already exists there'}), 409
+    if not renamed:
+        return jsonify({"error": "Not found"}), 404
+    return jsonify({"success": True})
+
+
+@app.route("/api/categories/<name>", methods=["DELETE"])
+@auth.login_required_api
+def api_delete_category(name):
+    """Delete a category or subcategory (pass 'parent' as a query param to
+    target a subcategory). Refuses if any expense still uses it."""
+    parent = request.args.get("parent") or None
+    in_use = database.delete_category(auth.current_user_id(), name, parent=parent)
+    if in_use:
+        return jsonify({"error": f"{in_use} expense(s) still use this — recategorize them first"}), 409
+    return jsonify({"success": True})
+
+
+@app.route("/api/budgets")
+@auth.login_required_api
+def api_budgets():
+    """Returns this user's budgets against this calendar month's actual spend."""
+    return jsonify(analytics.get_budget_status(auth.current_user_id()))
+
+
+@app.route("/api/budgets", methods=["POST"])
+@auth.login_required_api
+def api_set_budget():
+    """Set (or replace) this user's budget for a category."""
+    category = (request.json.get("category") or "").strip()
+    try:
+        amount = float(request.json.get("amount"))
+    except (TypeError, ValueError):
+        amount = None
+    if not category or amount is None or amount <= 0:
+        return jsonify({"error": "A category and a positive amount are required"}), 400
+    database.set_budget(auth.current_user_id(), category, amount)
+    return jsonify({"success": True})
+
+
+@app.route("/api/budgets/<category>", methods=["DELETE"])
+@auth.login_required_api
+def api_delete_budget(category):
+    """Remove this user's budget for a category, if any."""
+    database.delete_budget(auth.current_user_id(), category)
+    return jsonify({"success": True})
+
+
+@app.route("/api/budget-breakdown/<category>")
+@auth.login_required_api
+def api_budget_breakdown(category):
+    """This calendar month's spend in `category`, broken down by
+    subcategory — the pie-chart data for clicking into a budget."""
+    return jsonify(analytics.get_budget_breakdown(auth.current_user_id(), category))
 
 
 @app.route("/chat", methods=["POST"])

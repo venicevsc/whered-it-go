@@ -238,6 +238,9 @@ def get_activity_costs(user_id):
     """What it costs to get to the things you spend on. Trips carry a
     `purpose_category` (a subway ride "to pilates" -> "fitness"), so each
     activity's own spending can sit next to the travel spending it causes.
+    `purpose_category` can name either a top-level category or a subcategory
+    (fitness is a subcategory of entertainment), so direct spend is looked up
+    at whichever level it was tagged at.
 
     Returns a list, biggest getting-there cost first:
         [{"category", "spent_there", "getting_there", "total", "trips",
@@ -245,9 +248,11 @@ def get_activity_costs(user_id):
     Only categories that at least one trip was tagged with appear.
     """
     rows = _expense_rows(user_id)
-    spent_there = defaultdict(float)
+    spend_by_label = defaultdict(float)  # both category totals and subcategory totals, same dict
     for e in rows:
-        spent_there[e["category"]] += e["net_amount"]
+        spend_by_label[e["category"]] += e["net_amount"]
+        if e.get("subcategory"):
+            spend_by_label[e["subcategory"]] += e["net_amount"]
 
     trips = {}
     for e in rows:
@@ -262,7 +267,7 @@ def get_activity_costs(user_id):
 
     result = []
     for target, t in trips.items():
-        direct = spent_there.get(target, 0.0)
+        direct = spend_by_label.get(target, 0.0)
         result.append({
             "category": target,
             "spent_there": round(direct, 2),
@@ -429,6 +434,46 @@ def query_spending(user_id, category=None, subcategory=None, merchant=None, purp
         result["groups"] = [{"key": k, "total": round(v[0], 2), "count": v[1]} for k, v in ordered]
 
     return result
+
+
+def get_budget_status(user_id):
+    """This user's budgets against this calendar month's actual net spend per
+    category (a budget is set on a whole top-level category, like "$600 on
+    food"). Only categories with a budget set appear.
+
+    Returns a list, most-used-up first:
+        [{"category", "budget", "spent", "remaining", "percent_used"}]
+    """
+    budgets = database.get_budgets(user_id)
+    if not budgets:
+        return []
+
+    spend_by_category = get_month_comparison(user_id)["by_category"]
+    result = []
+    for category, amount in budgets.items():
+        spent = spend_by_category.get(category, {}).get("current", 0.0)
+        result.append({
+            "category": category,
+            "budget": round(amount, 2),
+            "spent": round(spent, 2),
+            "remaining": round(amount - spent, 2),
+            "percent_used": round(spent / amount * 100, 1) if amount else 0.0,
+        })
+    result.sort(key=lambda b: b["percent_used"], reverse=True)
+    return result
+
+
+def get_budget_breakdown(user_id, category):
+    """This calendar month's net spend in `category`, broken down by
+    subcategory — the data behind the pie chart you get from clicking into a
+    budget. Expenses with no subcategory yet land in a "(none)" slice."""
+    today = datetime.now()
+    return query_spending(
+        user_id, category=category,
+        start_date=today.replace(day=1).strftime("%Y-%m-%d"),
+        end_date=today.strftime("%Y-%m-%d"),
+        group_by="subcategory",
+    )
 
 
 def get_spending_insights(user_id):

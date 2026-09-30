@@ -43,6 +43,7 @@
         <nav class="tab-nav">
             <button type="button" class="tab-btn active" data-tab="home">Home</button>
             <button type="button" class="tab-btn" data-tab="details">Details</button>
+            <button type="button" class="tab-btn" data-tab="budgets">Budgets</button>
         </nav>
     </header>
 
@@ -136,6 +137,76 @@
             </div>
             {% endfor %}
         </section>
+
+        <section class="tab-panel" data-tab-panel="budgets" hidden>
+            <h2 class="section-heading">Budgets</h2>
+            <div id="budgets-list" class="budgets-list">
+                {% for b in budget_status %}
+                <div class="budget-card" data-category="{{ b.category }}">
+                    <button type="button" class="budget-summary" aria-expanded="false">
+                        <span class="budget-name">{{ b.category }}</span>
+                        <span class="budget-amounts">${{ "%.2f"|format(b.spent) }} / ${{ "%.2f"|format(b.budget) }}</span>
+                    </button>
+                    <div class="budget-bar-track">
+                        <div class="budget-bar-fill {{ 'budget-bar-fill--over' if b.percent_used >= 100 else ('budget-bar-fill--warn' if b.percent_used >= 80 else '') }}"
+                            style="width: {{ b.percent_used if b.percent_used < 100 else 100 }}%"></div>
+                    </div>
+                    <div class="budget-card-footer">
+                        <p class="budget-remaining">
+                            {% if b.remaining >= 0 %}${{ "%.2f"|format(b.remaining) }} left{% else %}${{ "%.2f"|format(-b.remaining) }} over{% endif %}
+                        </p>
+                        <button type="button" class="text-btn budget-delete-btn" data-category="{{ b.category }}">Remove</button>
+                    </div>
+                    <div class="budget-breakdown" hidden></div>
+                </div>
+                {% else %}
+                <p class="hint">No budgets set yet. Add one below — like $600 on food — to track it against what you actually spend each month.</p>
+                {% endfor %}
+            </div>
+
+            <form id="add-budget-form" class="entry-form">
+                <select id="budget-category-select" required>
+                    <option value="" disabled selected>Category…</option>
+                    {% for category in categories %}
+                    <option value="{{ category }}">{{ category }}</option>
+                    {% endfor %}
+                </select>
+                <input type="number" id="budget-amount-input" placeholder="Amount" min="1" step="1" required>
+                <button type="submit" class="btn-cute">Set budget</button>
+            </form>
+            <p id="budget-status-message"></p>
+
+            <h2 class="section-heading">Manage Categories</h2>
+            <div id="categories-manager" class="categories-manager">
+                {% for category, info in categories.items() %}
+                <div class="category-group">
+                    <div class="category-row" data-category="{{ category }}">
+                        <span class="category-name">{{ category }}</span>
+                        <button type="button" class="text-btn category-rename-btn" data-category="{{ category }}">Rename</button>
+                        <button type="button" class="text-btn category-delete-btn" data-category="{{ category }}">Delete</button>
+                    </div>
+                    <div class="subcategory-list">
+                        {% for sub in info.subcategories %}
+                        <div class="category-row category-row--sub" data-category="{{ sub }}" data-parent="{{ category }}">
+                            <span class="category-name">{{ sub }}</span>
+                            <button type="button" class="text-btn category-rename-btn" data-category="{{ sub }}" data-parent="{{ category }}">Rename</button>
+                            <button type="button" class="text-btn category-delete-btn" data-category="{{ sub }}" data-parent="{{ category }}">Delete</button>
+                        </div>
+                        {% endfor %}
+                        <form class="add-subcategory-form" data-parent="{{ category }}">
+                            <input type="text" class="add-subcategory-input" placeholder="Add subcategory…">
+                            <button type="submit" class="chip-btn">+ Add</button>
+                        </form>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            <form id="add-category-form" class="entry-form">
+                <input type="text" id="new-category-input" placeholder="New top-level category…" required>
+                <button type="submit" class="btn-cute">Add category</button>
+            </form>
+            <p id="category-status-message"></p>
+        </section>
     </div>
 
     <div class="chat-widget" id="chat-widget">
@@ -164,5 +235,6 @@
     <script src="{{ url_for('static', filename='script.js') }}"></script>
     <script src="{{ url_for('static', filename='chart.js') }}"></script>
     <script src="{{ url_for('static', filename='chat-widget.js') }}"></script>
+    <script src="{{ url_for('static', filename='budgets.js') }}"></script>
 </body>
 </html>

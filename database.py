@@ -18,20 +18,21 @@ DATABASE_URL = os.environ.get("DATABASE_URL")
 
 # The categories every account starts with. They're copied into the
 # `categories` table the first time a user needs them and are that user's own
-# data from then on. Format: {category: (hint the AI parser reads, [subcategories])}
+# data (editable — see add/rename/delete_category) from then on.
+# Format: {category: (hint the AI parser reads, [subcategories])}
 DEFAULT_CATEGORIES = {
-    "food": ("groceries and restaurants — always food, even though groceries are also 'necessary'",
-             ["groceries", "restaurants", "coffee", "delivery"]),
+    "food": ("dining out, groceries, and beverages",
+             ["dining out", "groceries", "beverages"]),
     "transport": ("subway, bus, trains, Uber/Lyft/taxis, flights",
                   ["transit", "rideshare", "travel"]),
     "fitness": ("pilates, gym, ClassPass and other fitness classes",
                 ["classes", "gym", "gear"]),
-    "entertainment": ("concerts, shows, bars, parties, activities",
-                      ["events", "nightlife", "activities"]),
+    "entertainment": ("going out, movies and shows",
+                      ["partying", "movies/shows"]),
     "shopping": ("discretionary purchases (clothes, gadgets, decor)",
                  ["clothing", "electronics", "decor"]),
-    "necessities": ("required for school/life admin (notebooks, textbooks, toiletries, laundry, home and kitchen items)",
-                    ["school", "toiletries", "household"]),
+    "necessities": ("required for school/life admin",
+                    ["household items", "books", "medicine"]),
     "bills": ("rent, storage, phone, subscriptions",
               ["rent", "phone", "subscriptions"]),
     "other": ("anything that fits nowhere else", []),
@@ -71,7 +72,8 @@ def init_db():
         """)
         # Added after launch: a finer-grained label within the category
         # (food -> groceries), and for trips what they were FOR (a subway ride
-        # "to pilates" gets purpose "pilates", purpose_category "fitness").
+        # "to pilates" gets purpose "pilates", purpose_category "fitness" — the
+        # latter can name either a top-level category or a subcategory).
         cur.execute("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS subcategory TEXT")
         cur.execute("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS purpose TEXT")
         cur.execute("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS purpose_category TEXT")
@@ -97,6 +99,23 @@ def init_db():
             ON categories (user_id, name, COALESCE(parent, ''))
         """)
 
+        # One budget per category per user, checked against that category's
+        # current-month net spend (see analytics.get_budget_status).
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS budgets (
+                id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+                category TEXT NOT NULL,
+                amount REAL NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+        """)
+        cur.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS budgets_user_category_key
+            ON budgets (user_id, category)
+        """)
+
         # Supabase exposes the public schema over its REST API, where the
         # publishable/anon key (which isn't a secret) is enough to reach any
         # table that doesn't have row level security. With RLS on and no
@@ -105,6 +124,7 @@ def init_db():
         # and stays scoped to one user by the user_id filters in this file.
         cur.execute("ALTER TABLE expenses ENABLE ROW LEVEL SECURITY")
         cur.execute("ALTER TABLE categories ENABLE ROW LEVEL SECURITY")
+        cur.execute("ALTER TABLE budgets ENABLE ROW LEVEL SECURITY")
     conn.close()
 
 
@@ -200,6 +220,17 @@ def get_balance(user_id):
     return row[0] or 0
 
 
+def _rows_to_taxonomy(rows):
+    """[(name, parent, description), ...] -> {category: {"description", "subcategories"}}."""
+    taxonomy = {}
+    for name, parent, description in rows:
+        if parent is None:
+            taxonomy.setdefault(name, {"description": "", "subcategories": []})["description"] = description or ""
+        else:
+            taxonomy.setdefault(parent, {"description": "", "subcategories": []})["subcategories"].append(name)
+    return taxonomy
+
+
 def get_categories(user_id):
     """This user's expense categories as
     {category: {"description": str, "subcategories": [str, ...]}}, in the order
@@ -226,11 +257,121 @@ def get_categories(user_id):
             cur.execute(select, (user_id,))
             rows = cur.fetchall()
     conn.close()
+    return _rows_to_taxonomy(rows)
 
-    taxonomy = {}
-    for name, parent, description in rows:
-        if parent is None:
-            taxonomy.setdefault(name, {"description": "", "subcategories": []})["description"] = description or ""
-        else:
-            taxonomy.setdefault(parent, {"description": "", "subcategories": []})["subcategories"].append(name)
-    return taxonomy
+
+def add_category(user_id, name, parent=None, description=None):
+    """Add a top-level category (parent=None) or a subcategory (parent=<existing
+    top-level name>). Returns False without error if it already exists."""
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO categories (user_id, name, parent, description) "
+            "VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id",
+            (user_id, name.strip(), parent, description),
+        )
+        added = cur.fetchone() is not None
+    conn.close()
+    return added
+
+
+def rename_category(user_id, old_name, new_name, parent=None):
+    """Rename a category or subcategory (identify a subcategory by passing its
+    parent) and relabel every expense that used the old name, so history stays
+    consistent with the taxonomy instead of pointing at a name that no longer
+    exists. Renaming a top-level category re-parents its subcategories too, and
+    updates purpose_category, since that can name either a category or a
+    subcategory. Raises psycopg2.errors.UniqueViolation if new_name is already
+    taken at that level."""
+    old_name, new_name = old_name.strip(), new_name.strip()
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE categories SET name = %s WHERE user_id = %s AND name = %s AND parent IS NOT DISTINCT FROM %s",
+                (new_name, user_id, old_name, parent),
+            )
+            renamed = cur.rowcount > 0
+            if renamed:
+                cur.execute(
+                    "UPDATE expenses SET purpose_category = %s WHERE user_id = %s AND purpose_category = %s",
+                    (new_name, user_id, old_name),
+                )
+                if parent is None:
+                    cur.execute("UPDATE categories SET parent = %s WHERE user_id = %s AND parent = %s",
+                               (new_name, user_id, old_name))
+                    cur.execute("UPDATE expenses SET category = %s WHERE user_id = %s AND category = %s",
+                               (new_name, user_id, old_name))
+                else:
+                    cur.execute(
+                        "UPDATE expenses SET subcategory = %s WHERE user_id = %s AND category = %s AND subcategory = %s",
+                        (new_name, user_id, parent, old_name),
+                    )
+        conn.commit()
+    finally:
+        conn.close()
+    return renamed
+
+
+def delete_category(user_id, name, parent=None):
+    """Delete a category or subcategory. Refuses (returns the count instead of
+    deleting) if any expense still uses it, so history never points at a
+    vanished category — recategorize those first. Deleting a top-level
+    category also removes its now-empty subcategories."""
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            if parent is None:
+                cur.execute(
+                    "SELECT count(*) FROM expenses WHERE user_id = %s AND (category = %s OR purpose_category = %s)",
+                    (user_id, name, name),
+                )
+            else:
+                cur.execute(
+                    "SELECT count(*) FROM expenses WHERE user_id = %s "
+                    "AND ((category = %s AND subcategory = %s) OR purpose_category = %s)",
+                    (user_id, parent, name, name),
+                )
+            in_use = cur.fetchone()[0]
+            if not in_use:
+                if parent is None:
+                    cur.execute("DELETE FROM categories WHERE user_id = %s AND parent = %s", (user_id, name))
+                cur.execute(
+                    "DELETE FROM categories WHERE user_id = %s AND name = %s AND parent IS NOT DISTINCT FROM %s",
+                    (user_id, name, parent),
+                )
+        conn.commit()
+    finally:
+        conn.close()
+    return in_use
+
+
+def get_budgets(user_id):
+    """Return {category: amount} for every budget this user has set."""
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute("SELECT category, amount FROM budgets WHERE user_id = %s", (user_id,))
+        rows = cur.fetchall()
+    conn.close()
+    return {row[0]: row[1] for row in rows}
+
+
+def set_budget(user_id, category, amount):
+    """Set (or replace) this user's budget for a category."""
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO budgets (user_id, category, amount, updated_at)
+               VALUES (%s, %s, %s, now())
+               ON CONFLICT (user_id, category) DO UPDATE SET amount = EXCLUDED.amount, updated_at = now()""",
+            (user_id, category, amount),
+        )
+    conn.close()
+
+
+def delete_budget(user_id, category):
+    """Remove this user's budget for a category, if any."""
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM budgets WHERE user_id = %s AND category = %s", (user_id, category))
+    conn.close()

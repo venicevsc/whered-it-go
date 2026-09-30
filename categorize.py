@@ -30,7 +30,7 @@ Respond with ONLY a JSON object (no other text, no markdown) with these keys, le
 - "merchant": store, service or person's name
 - "description": a simplified, referrable description of "{raw_input}"
 - "purpose": only for a trip (subway, bus, Uber, train...): what it was FOR, lowercase, 1-2 words (pilates, party, work)
-- "purpose_category": the category below the purpose belongs to (pilates -> fitness)
+- "purpose_category": the category OR subcategory below the purpose belongs to (pilates -> fitness)
 
 Expense categories (subcategories in parentheses):
 {taxonomy}
@@ -119,7 +119,10 @@ def clean_parsed(data, categories):
         purpose = data.get("purpose")
         purpose = purpose.strip().lower()[:40] if isinstance(purpose, str) else ""
         data["purpose"] = purpose or None
-        data["purpose_category"] = _match(data.get("purpose_category"), categories) if purpose else None
+        # purpose_category can name either a top-level category or a subcategory
+        # (fitness is a subcategory of entertainment), so match against both.
+        all_labels = set(categories) | {sub for info in categories.values() for sub in info["subcategories"]}
+        data["purpose_category"] = _match(data.get("purpose_category"), all_labels) if purpose else None
 
     data["amount"] = float(data.get("amount", 0))
     data["merchant"] = data.get("merchant") or None
