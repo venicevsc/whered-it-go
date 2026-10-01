@@ -121,9 +121,12 @@
             {% endif %}
 
             <h2 class="section-heading">All Expenses</h2>
-            {% for month_label, month_expenses in expenses_by_month %}
-            <div class="month-group">
-                <h3 class="month-group-heading">{{ month_label }}</h3>
+            {% for month_label, month_expenses, month_total, is_current in expenses_by_month %}
+            <details class="month-group"{% if is_current %} open{% endif %}>
+                <summary class="month-group-heading">
+                    <span>{{ month_label }}</span>
+                    <span class="month-group-total">${{ "%.2f"|format(month_total) }} · {{ month_expenses|length }} item{{ "s" if month_expenses|length != 1 }}</span>
+                </summary>
                 <div class="history">
                     <table>
                         <thead>
@@ -134,34 +137,17 @@
                         </tbody>
                     </table>
                 </div>
-            </div>
+            </details>
             {% endfor %}
         </section>
 
         <section class="tab-panel" data-tab-panel="budgets" hidden>
-            <h2 class="section-heading">Budgets</h2>
+            <div class="section-heading-row">
+                <h2 class="section-heading">Budgets</h2>
+                <select id="budget-month-select" aria-label="Month"></select>
+            </div>
             <div id="budgets-list" class="budgets-list">
-                {% for b in budget_status %}
-                <div class="budget-card" data-category="{{ b.category }}">
-                    <button type="button" class="budget-summary" aria-expanded="false">
-                        <span class="budget-name">{{ b.category }}</span>
-                        <span class="budget-amounts">${{ "%.2f"|format(b.spent) }} / ${{ "%.2f"|format(b.budget) }}</span>
-                    </button>
-                    <div class="budget-bar-track">
-                        <div class="budget-bar-fill {{ 'budget-bar-fill--over' if b.percent_used >= 100 else ('budget-bar-fill--warn' if b.percent_used >= 80 else '') }}"
-                            style="width: {{ b.percent_used if b.percent_used < 100 else 100 }}%"></div>
-                    </div>
-                    <div class="budget-card-footer">
-                        <p class="budget-remaining">
-                            {% if b.remaining >= 0 %}${{ "%.2f"|format(b.remaining) }} left{% else %}${{ "%.2f"|format(-b.remaining) }} over{% endif %}
-                        </p>
-                        <button type="button" class="text-btn budget-delete-btn" data-category="{{ b.category }}">Remove</button>
-                    </div>
-                    <div class="budget-breakdown" hidden></div>
-                </div>
-                {% else %}
-                <p class="hint">No budgets set yet. Add one below — like $600 on food — to track it against what you actually spend each month.</p>
-                {% endfor %}
+                <p class="hint">Loading…</p>
             </div>
 
             <form id="add-budget-form" class="entry-form">

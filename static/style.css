@@ -38,7 +38,7 @@ body {
     padding: 0;
 }
 
-button, input {
+button, input, select, option, textarea {
     font-family: inherit;
     font-weight: inherit;
 }
@@ -255,14 +255,60 @@ input[type="text"] {
     color: var(--chocolate-dark);
 }
 
+.section-heading-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.section-heading-row .section-heading {
+    margin-bottom: 0;
+}
+
+select {
+    font-size: 0.95rem;
+    color: var(--text-primary);
+    background: var(--cream-card);
+    border: 1px solid var(--gridline);
+    border-radius: 10px;
+    padding: 6px 10px;
+}
+
 .month-group {
     margin-bottom: 24px;
 }
 
 .month-group-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin: 0 0 8px 0;
+    padding: 6px 2px;
     font-size: 1rem;
     color: var(--text-secondary);
+    cursor: pointer;
+    list-style: none; /* hide the default disclosure triangle (Firefox) */
+}
+
+.month-group-heading::-webkit-details-marker {
+    display: none; /* same, for Chrome/Safari */
+}
+
+.month-group-heading::before {
+    content: "\25B8"; /* ▸ */
+    display: inline-block;
+    transition: transform 0.15s ease;
+}
+
+.month-group[open] > .month-group-heading::before {
+    transform: rotate(90deg);
+}
+
+.month-group-total {
+    margin-left: auto;
+    font-size: 0.85rem;
+    font-weight: normal;
 }
 
 .history {

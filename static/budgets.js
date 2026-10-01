@@ -2,19 +2,21 @@
 // a per-category donut chart (subcategory breakdown) on click-to-expand, and
 // basic category management (add/rename/delete).
 //
-// The three donut colors are the dataviz skill's validated categorical
-// slots 1-3 (blue/orange/aqua) — checked with the palette validator against
-// this app's card surface, all-pairs mode (a donut's slices can all be
-// adjacent to each other). A 4th-and-beyond slice folds into a neutral gray
-// "other" rather than generating a new, unvalidated hue.
-const DONUT_COLORS = ["#2a78d6", "#eb6834", "#1baf7a"];
-const DONUT_OTHER_COLOR = "#9a9691";
+// The four donut colors are light blue / pink / yellow / green, picked by
+// the user. Each is the stronger end of "light" rather than a washed-out
+// pastel, so the slices still register as color against the cream card,
+// and the four hues sit far apart (blue vs. yellow survives red-green
+// colorblindness even where pink vs. green gets closer). The legend names
+// every slice, so identity never depends on color alone. A 5th-and-beyond
+// slice folds into a neutral warm gray "other" rather than adding a hue.
+const DONUT_COLORS = ["#8ec5ec", "#f4a3bd", "#f5d46e", "#9ed89a"];
+const DONUT_OTHER_COLOR = "#cfc6bb";
 
-function foldToTopThree(groups) {
+function foldToTopFour(groups) {
     const sorted = [...groups].sort((a, b) => b.total - a.total);
-    if (sorted.length <= 3) return sorted;
-    const rest = sorted.slice(3);
-    return [...sorted.slice(0, 3), {
+    if (sorted.length <= 4) return sorted;
+    const rest = sorted.slice(4);
+    return [...sorted.slice(0, 4), {
         key: "other",
         total: rest.reduce((sum, g) => sum + g.total, 0),
         count: rest.reduce((sum, g) => sum + g.count, 0),
@@ -29,12 +31,12 @@ function renderDonut(container, groups, grandTotal) {
     if (grandTotal <= 0 || groups.length === 0) {
         const empty = document.createElement("p");
         empty.className = "chart-empty";
-        empty.textContent = "No spending in this category yet this month.";
+        empty.textContent = "No spending in this category for this month.";
         container.appendChild(empty);
         return;
     }
 
-    const slices = foldToTopThree(groups);
+    const slices = foldToTopFour(groups);
     const size = 160, radius = 60, strokeWidth = 24, center = size / 2;
     const circumference = 2 * Math.PI * radius;
     const svgNs = "http://www.w3.org/2000/svg";
@@ -104,11 +106,59 @@ function renderDonut(container, groups, grandTotal) {
     container.append(wrap, legend);
 }
 
-// --- Budget cards: click to expand, fetching the breakdown once per card ---
-document.querySelectorAll(".budget-card").forEach((card) => {
-    const summary = card.querySelector(".budget-summary");
-    const breakdown = card.querySelector(".budget-breakdown");
-    if (!summary || !breakdown) return;
+// --- Budget list: fully JS-rendered so one function handles any month,
+// rather than duplicating card markup between Jinja (page load) and JS
+// (month switch). The month select drives everything else here. ---
+const budgetsList = document.getElementById("budgets-list");
+const monthSelect = document.getElementById("budget-month-select");
+
+function monthLabel(key) {
+    // "2026-09" -> "September 2026", built locally (no server round-trip).
+    const [year, month] = key.split("-").map(Number);
+    return new Date(year, month - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+}
+
+function buildBudgetCard(b, month) {
+    const card = document.createElement("div");
+    card.className = "budget-card";
+    card.dataset.category = b.category;
+
+    const summary = document.createElement("button");
+    summary.type = "button";
+    summary.className = "budget-summary";
+    summary.setAttribute("aria-expanded", "false");
+    summary.innerHTML = `<span class="budget-name"></span><span class="budget-amounts"></span>`;
+    summary.querySelector(".budget-name").textContent = b.category;
+    summary.querySelector(".budget-amounts").textContent = `$${b.spent.toFixed(2)} / $${b.budget.toFixed(2)}`;
+
+    const track = document.createElement("div");
+    track.className = "budget-bar-track";
+    const fill = document.createElement("div");
+    fill.className = "budget-bar-fill";
+    if (b.percent_used >= 100) fill.classList.add("budget-bar-fill--over");
+    else if (b.percent_used >= 80) fill.classList.add("budget-bar-fill--warn");
+    fill.style.width = `${Math.min(b.percent_used, 100)}%`;
+    track.appendChild(fill);
+
+    const footer = document.createElement("div");
+    footer.className = "budget-card-footer";
+    const remaining = document.createElement("p");
+    remaining.className = "budget-remaining";
+    remaining.textContent = b.remaining >= 0
+        ? `$${b.remaining.toFixed(2)} left`
+        : `$${(-b.remaining).toFixed(2)} over`;
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "text-btn budget-delete-btn";
+    deleteBtn.dataset.category = b.category;
+    deleteBtn.textContent = "Remove";
+    footer.append(remaining, deleteBtn);
+
+    const breakdown = document.createElement("div");
+    breakdown.className = "budget-breakdown";
+    breakdown.hidden = true;
+
+    card.append(summary, track, footer, breakdown);
 
     let loaded = false;
     summary.addEventListener("click", async () => {
@@ -119,7 +169,7 @@ document.querySelectorAll(".budget-card").forEach((card) => {
 
         breakdown.textContent = "Loading…";
         try {
-            const res = await fetch(`/api/budget-breakdown/${encodeURIComponent(card.dataset.category)}`);
+            const res = await fetch(`/api/budget-breakdown/${encodeURIComponent(b.category)}?month=${month}`);
             const data = await res.json();
             renderDonut(breakdown, data.groups, data.total);
             loaded = true;
@@ -127,19 +177,71 @@ document.querySelectorAll(".budget-card").forEach((card) => {
             breakdown.textContent = "Couldn't load that right now.";
         }
     });
-});
 
-document.querySelectorAll(".budget-delete-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-        if (!confirm(`Remove the budget for "${btn.dataset.category}"?`)) return;
+    deleteBtn.addEventListener("click", async () => {
+        if (!confirm(`Remove the budget for "${b.category}"?`)) return;
         try {
-            await fetch(`/api/budgets/${encodeURIComponent(btn.dataset.category)}`, { method: "DELETE" });
-            window.location.reload();
+            await fetch(`/api/budgets/${encodeURIComponent(b.category)}`, { method: "DELETE" });
+            loadBudgets(monthSelect.value);
         } catch (err) {
             alert("Something went wrong: " + err.message);
         }
     });
-});
+
+    return card;
+}
+
+async function loadBudgets(month) {
+    budgetsList.textContent = "";
+    const loading = document.createElement("p");
+    loading.className = "hint";
+    loading.textContent = "Loading…";
+    budgetsList.appendChild(loading);
+
+    try {
+        const res = await fetch(`/api/budgets?month=${month}`);
+        const budgets = await res.json();
+        budgetsList.textContent = "";
+        if (budgets.length === 0) {
+            const empty = document.createElement("p");
+            empty.className = "hint";
+            empty.textContent = "No budgets set yet. Add one below — like $600 on food — to track it against what you actually spend each month.";
+            budgetsList.appendChild(empty);
+            return;
+        }
+        budgets.forEach((b) => budgetsList.appendChild(buildBudgetCard(b, month)));
+    } catch (err) {
+        budgetsList.textContent = "";
+        const failed = document.createElement("p");
+        failed.className = "hint";
+        failed.textContent = "Couldn't load budgets right now.";
+        budgetsList.appendChild(failed);
+    }
+}
+
+async function initMonthPicker() {
+    if (!monthSelect) return;
+    try {
+        const res = await fetch("/api/available-months");
+        const months = await res.json();
+        monthSelect.textContent = "";
+        months.forEach((key, i) => {
+            const option = document.createElement("option");
+            option.value = key;
+            option.textContent = monthLabel(key);
+            if (i === 0) option.selected = true;
+            monthSelect.appendChild(option);
+        });
+        loadBudgets(monthSelect.value);
+    } catch (err) {
+        loadBudgets(new Date().toISOString().slice(0, 7));
+    }
+}
+
+if (monthSelect) {
+    monthSelect.addEventListener("change", () => loadBudgets(monthSelect.value));
+    initMonthPicker();
+}
 
 const addBudgetForm = document.getElementById("add-budget-form");
 if (addBudgetForm) {
@@ -160,7 +262,9 @@ if (addBudgetForm) {
                 status.textContent = "Error: " + data.error;
                 return;
             }
-            window.location.reload();
+            addBudgetForm.reset();
+            status.textContent = "";
+            loadBudgets(monthSelect ? monthSelect.value : new Date().toISOString().slice(0, 7));
         } catch (err) {
             status.textContent = "Something went wrong: " + err.message;
         }

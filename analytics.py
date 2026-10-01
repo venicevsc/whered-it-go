@@ -436,10 +436,40 @@ def query_spending(user_id, category=None, subcategory=None, merchant=None, purp
     return result
 
 
-def get_budget_status(user_id):
-    """This user's budgets against this calendar month's actual net spend per
+def _month_bounds(month=None):
+    """('2026-09', or None for the current month) -> (first_day, last_day),
+    both date objects. The end is capped at today for the current month (no
+    peeking into the future); a past month gets its real last day."""
+    today = datetime.now().date()
+    if month is None:
+        year, mon = today.year, today.month
+    else:
+        year, mon = (int(part) for part in month.split("-"))
+
+    start = today.replace(year=year, month=mon, day=1)
+    if (year, mon) == (today.year, today.month):
+        end = today
+    else:
+        next_month = start.replace(year=year + 1, month=1) if mon == 12 else start.replace(month=mon + 1)
+        end = next_month - timedelta(days=1)
+    return start, end
+
+
+def get_available_months(user_id):
+    """Every calendar month (YYYY-MM) this user has at least one expense in,
+    most recent first, with the current month always included even if it has
+    no data yet — this is what populates the Budgets tab's month picker."""
+    months = {e["date"][:7] for e in database.get_all_expenses(user_id)}
+    months.add(datetime.now().strftime("%Y-%m"))
+    return sorted(months, reverse=True)
+
+
+def get_budget_status(user_id, month=None):
+    """This user's budgets against one calendar month's actual net spend per
     category (a budget is set on a whole top-level category, like "$600 on
-    food"). Only categories with a budget set appear.
+    food", and applies to whichever month you're looking at — it isn't
+    itself month-specific). `month` is "YYYY-MM"; None means the current month.
+    Only categories with a budget set appear.
 
     Returns a list, most-used-up first:
         [{"category", "budget", "spent", "remaining", "percent_used"}]
@@ -448,10 +478,13 @@ def get_budget_status(user_id):
     if not budgets:
         return []
 
-    spend_by_category = get_month_comparison(user_id)["by_category"]
+    start, end = _month_bounds(month)
+    spend = query_spending(user_id, start_date=start.isoformat(), end_date=end.isoformat(), group_by="category")
+    spend_by_category = {g["key"]: g["total"] for g in spend["groups"]}
+
     result = []
     for category, amount in budgets.items():
-        spent = spend_by_category.get(category, {}).get("current", 0.0)
+        spent = spend_by_category.get(category, 0.0)
         result.append({
             "category": category,
             "budget": round(amount, 2),
@@ -463,15 +496,15 @@ def get_budget_status(user_id):
     return result
 
 
-def get_budget_breakdown(user_id, category):
-    """This calendar month's net spend in `category`, broken down by
+def get_budget_breakdown(user_id, category, month=None):
+    """One calendar month's net spend in `category`, broken down by
     subcategory — the data behind the pie chart you get from clicking into a
-    budget. Expenses with no subcategory yet land in a "(none)" slice."""
-    today = datetime.now()
+    budget. `month` is "YYYY-MM"; None means the current month. Expenses with
+    no subcategory yet land in a "(none)" slice."""
+    start, end = _month_bounds(month)
     return query_spending(
         user_id, category=category,
-        start_date=today.replace(day=1).strftime("%Y-%m-%d"),
-        end_date=today.strftime("%Y-%m-%d"),
+        start_date=start.isoformat(), end_date=end.isoformat(),
         group_by="subcategory",
     )
 

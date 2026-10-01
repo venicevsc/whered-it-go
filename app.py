@@ -68,15 +68,24 @@ def logout():
 
 
 def _group_by_month(expenses):
-    """Group already-date-sorted expenses into (month_label, rows) pairs,
-    e.g. ("September 2026", [...]). Relies on `expenses` already being
-    sorted most-recent-first, so each month's rows stay contiguous."""
+    """Group already-date-sorted expenses into (month_label, rows, total,
+    is_current) tuples, e.g. ("September 2026", [...], 200.0, False).
+    `total` is net spend (income excluded), matching the Expenses tile.
+    Relies on `expenses` already being sorted most-recent-first, so each
+    month's rows stay contiguous. `is_current` marks this calendar month,
+    which the page shows expanded; older months start collapsed."""
+    current_key = datetime.now().strftime("%Y-%m")
     groups = OrderedDict()
     for e in expenses:
         key = e["date"][:7]  # "2026-09-13" -> "2026-09"
         groups.setdefault(key, []).append(e)
     return [
-        (datetime.strptime(key, "%Y-%m").strftime("%B %Y"), rows)
+        (
+            datetime.strptime(key, "%Y-%m").strftime("%B %Y"),
+            rows,
+            sum(e["net_amount"] for e in rows if e["type"] == "expense"),
+            key == current_key,
+        )
         for key, rows in groups.items()
     ]
 
@@ -100,7 +109,6 @@ def index():
         spent_this_month=spent_this_month,
         activity_costs=analytics.get_activity_costs(user_id),
         categories=database.get_categories(user_id),
-        budget_status=analytics.get_budget_status(user_id),
         current_month_label=datetime.now().strftime("%B"),
         user_email=session.get("user_email"),
     )
@@ -256,11 +264,21 @@ def api_delete_category(name):
     return jsonify({"success": True})
 
 
+@app.route("/api/available-months")
+@auth.login_required_api
+def api_available_months():
+    """Every month (YYYY-MM) this user has data in, plus the current month —
+    populates the Budgets tab's month picker."""
+    return jsonify(analytics.get_available_months(auth.current_user_id()))
+
+
 @app.route("/api/budgets")
 @auth.login_required_api
 def api_budgets():
-    """Returns this user's budgets against this calendar month's actual spend."""
-    return jsonify(analytics.get_budget_status(auth.current_user_id()))
+    """Returns this user's budgets against a given month's actual spend
+    (?month=YYYY-MM; defaults to the current calendar month)."""
+    month = request.args.get("month") or None
+    return jsonify(analytics.get_budget_status(auth.current_user_id(), month=month))
 
 
 @app.route("/api/budgets", methods=["POST"])
@@ -289,9 +307,11 @@ def api_delete_budget(category):
 @app.route("/api/budget-breakdown/<category>")
 @auth.login_required_api
 def api_budget_breakdown(category):
-    """This calendar month's spend in `category`, broken down by
-    subcategory — the pie-chart data for clicking into a budget."""
-    return jsonify(analytics.get_budget_breakdown(auth.current_user_id(), category))
+    """A given month's spend in `category` (?month=YYYY-MM; defaults to the
+    current month), broken down by subcategory — the pie-chart data for
+    clicking into a budget."""
+    month = request.args.get("month") or None
+    return jsonify(analytics.get_budget_breakdown(auth.current_user_id(), category, month=month))
 
 
 @app.route("/chat", methods=["POST"])
