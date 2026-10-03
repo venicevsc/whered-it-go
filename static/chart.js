@@ -1,10 +1,11 @@
-// chart.js — renders "Spending by Category" as a horizontal bar chart.
+// chart.js — "Spending by Category" on Home (one month at a time, picked from a
+// dropdown) and the lifetime-by-category list on Details.
 //
-// Pulls from /api/insights (analytics.py's category averages), which
-// already excludes income and nets out reimbursements, so bar length is
-// pure spend. All bars share one color: the categories are identities an
-// axis label already names, not a series that needs color to tell apart —
-// coloring each bar differently would just re-encode what length already shows.
+// Both read /api/category-spending (analytics.get_category_spending), which
+// excludes income and nets out reimbursements, so bar length is pure spend.
+// All bars share one color: the categories are identities an axis label
+// already names, not a series that needs color to tell apart — coloring each
+// bar differently would just re-encode what length already shows.
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -14,39 +15,55 @@ function svgEl(tag, attrs = {}) {
     return node;
 }
 
-async function renderCategoryChart() {
-    const card = document.querySelector(".chart-card");
-    const svg = document.getElementById("category-chart");
-    const tooltip = document.getElementById("category-chart-tooltip");
-    if (!card || !svg) return;
+// "2026-09" -> "September 2026", built locally (no server round-trip).
+function monthLabel(key) {
+    const [year, month] = key.split("-").map(Number);
+    return new Date(year, month - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+}
 
-    let insights;
+function currentMonthKey() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+}
+
+const chartMonthSelect = document.getElementById("category-month-select");
+const chartCard = document.querySelector(".chart-card");
+const chartSvg = document.getElementById("category-chart");
+const chartEmpty = document.getElementById("category-chart-empty");
+const chartTooltip = document.getElementById("category-chart-tooltip");
+
+function showChartMessage(text) {
+    chartSvg.textContent = "";
+    chartSvg.setAttribute("height", 0);
+    chartEmpty.textContent = text;
+    chartEmpty.hidden = false;
+}
+
+async function renderCategoryChart(month) {
+    if (!chartCard || !chartSvg) return;
+
+    let spending;
     try {
-        const res = await fetch("/api/insights");
-        insights = await res.json();
+        const res = await fetch(`/api/category-spending?month=${month}`);
+        spending = await res.json();
     } catch (err) {
-        svg.replaceWith(Object.assign(document.createElement("p"), {
-            textContent: "Couldn't load the chart right now.",
-            className: "chart-empty",
-        }));
+        showChartMessage("Couldn't load the chart right now.");
         return;
     }
 
-    const categories = Object.entries(insights.category_averages)
+    const categories = Object.entries(spending)
         .map(([category, stats]) => ({ category, ...stats }))
         .sort((a, b) => b.total - a.total);
 
     if (categories.length === 0) {
-        svg.replaceWith(Object.assign(document.createElement("p"), {
-            textContent: "No spending yet — add an expense to see this chart.",
-            className: "chart-empty",
-        }));
+        showChartMessage(`No spending in ${monthLabel(month)}.`);
         return;
     }
+    chartEmpty.hidden = true;
 
     // Measure the real rendered width so the SVG coordinate system matches
     // pixels 1:1 — avoids viewBox scaling distorting bar/text proportions.
-    const chartWidth = Math.max(card.clientWidth, 280);
+    const chartWidth = Math.max(chartCard.clientWidth - 32, 280); // minus the card's own padding
     const barHeight = 24;
     const rowHeight = barHeight + 16;
     const labelWidth = 100;
@@ -55,10 +72,11 @@ async function renderCategoryChart() {
     const height = categories.length * rowHeight;
     const maxTotal = Math.max(...categories.map((c) => c.total));
 
-    svg.setAttribute("viewBox", `0 0 ${chartWidth} ${height}`);
-    svg.setAttribute("width", chartWidth);
-    svg.setAttribute("height", height);
-    svg.textContent = ""; // clear any previous render before re-drawing
+    chartSvg.setAttribute("viewBox", `0 0 ${chartWidth} ${height}`);
+    chartSvg.setAttribute("width", chartWidth);
+    chartSvg.setAttribute("height", height);
+    chartSvg.textContent = ""; // clear any previous render before re-drawing
+    hideChartTooltip();
 
     categories.forEach((c, i) => {
         const y = i * rowHeight;
@@ -71,9 +89,9 @@ async function renderCategoryChart() {
             class: "chart-label",
         });
         label.textContent = c.category; // category names are user data -> textContent, never innerHTML
-        svg.appendChild(label);
+        chartSvg.appendChild(label);
 
-        svg.appendChild(svgEl("rect", {
+        chartSvg.appendChild(svgEl("rect", {
             x: labelWidth, y, width: plotWidth, height: barHeight, rx: 4,
             class: "chart-track",
         }));
@@ -82,7 +100,7 @@ async function renderCategoryChart() {
             x: labelWidth, y, width: barLength, height: barHeight, rx: 4,
             class: "chart-bar",
         });
-        svg.appendChild(bar);
+        chartSvg.appendChild(bar);
 
         const value = svgEl("text", {
             x: labelWidth + barLength + 8,
@@ -90,7 +108,7 @@ async function renderCategoryChart() {
             class: "chart-value",
         });
         value.textContent = `$${Math.round(c.total)}`;
-        svg.appendChild(value);
+        chartSvg.appendChild(value);
 
         // Hit target spans the whole row (wider than the painted bar) so a
         // short bar is still easy to hover, and lifts the bar on hover/focus.
@@ -106,39 +124,110 @@ async function renderCategoryChart() {
         });
         const activate = () => {
             bar.classList.add("chart-bar--active");
-            showTooltip(hitArea, c);
+            showChartTooltip(hitArea, c);
         };
         const deactivate = () => {
             bar.classList.remove("chart-bar--active");
-            hideTooltip();
+            hideChartTooltip();
         };
         hitArea.addEventListener("pointerenter", activate);
         hitArea.addEventListener("focus", activate);
         hitArea.addEventListener("pointerleave", deactivate);
         hitArea.addEventListener("blur", deactivate);
-        svg.appendChild(hitArea);
+        chartSvg.appendChild(hitArea);
     });
+}
 
-    function showTooltip(target, c) {
-        if (!tooltip) return;
-        tooltip.querySelector(".tooltip-value").textContent = `$${c.total.toFixed(2)}`;
-        tooltip.querySelector(".tooltip-detail").textContent =
-            `${c.category} — ${c.count} purchase${c.count === 1 ? "" : "s"}, avg $${c.avg.toFixed(2)}`;
-        const targetRect = target.getBoundingClientRect();
-        const cardRect = card.getBoundingClientRect();
-        tooltip.style.left = `${targetRect.left - cardRect.left + targetRect.width / 2}px`;
-        tooltip.style.top = `${targetRect.top - cardRect.top}px`;
-        tooltip.hidden = false;
+function showChartTooltip(target, c) {
+    if (!chartTooltip) return;
+    chartTooltip.querySelector(".tooltip-value").textContent = `$${c.total.toFixed(2)}`;
+    chartTooltip.querySelector(".tooltip-detail").textContent =
+        `${c.category} — ${c.count} purchase${c.count === 1 ? "" : "s"}, avg $${c.avg.toFixed(2)}`;
+    const targetRect = target.getBoundingClientRect();
+    const cardRect = chartCard.getBoundingClientRect();
+    chartTooltip.style.left = `${targetRect.left - cardRect.left + targetRect.width / 2}px`;
+    chartTooltip.style.top = `${targetRect.top - cardRect.top}px`;
+    chartTooltip.hidden = false;
+}
+
+function hideChartTooltip() {
+    if (chartTooltip) chartTooltip.hidden = true;
+}
+
+// Lifetime view (Details tab): every purchase ever, by category.
+async function renderLifetimeList() {
+    const list = document.getElementById("lifetime-list");
+    if (!list) return;
+
+    let spending;
+    try {
+        const res = await fetch("/api/category-spending?month=all");
+        spending = await res.json();
+    } catch (err) {
+        list.textContent = "Couldn't load this right now.";
+        return;
     }
 
-    function hideTooltip() {
-        if (tooltip) tooltip.hidden = true;
+    const rows = Object.entries(spending).sort((a, b) => b[1].total - a[1].total);
+    list.textContent = "";
+    if (rows.length === 0) {
+        const item = document.createElement("li");
+        item.textContent = "No spending yet.";
+        list.appendChild(item);
+        return;
+    }
+
+    const addRow = (name, detail, extraClass) => {
+        const item = document.createElement("li");
+        if (extraClass) item.className = extraClass;
+        const label = document.createElement("span");
+        label.className = "chart-label-text";
+        label.textContent = name;
+        const value = document.createElement("span");
+        value.className = "chart-value-text";
+        value.textContent = detail;
+        item.append(label, value);
+        list.appendChild(item);
+    };
+
+    let grandTotal = 0, grandCount = 0;
+    rows.forEach(([category, stats]) => {
+        grandTotal += stats.total;
+        grandCount += stats.count;
+        addRow(category, `$${stats.total.toFixed(2)} · ${stats.count} purchase${stats.count === 1 ? "" : "s"}`);
+    });
+    addRow("total", `$${grandTotal.toFixed(2)} · ${grandCount} purchase${grandCount === 1 ? "" : "s"}`, "insight-total");
+}
+
+// Re-draw whatever category views are on the page (used after edits, which
+// can move an expense between categories).
+function refreshCategoryViews() {
+    renderCategoryChart(chartMonthSelect ? chartMonthSelect.value : currentMonthKey());
+    renderLifetimeList();
+}
+
+async function initCategoryMonthPicker() {
+    if (!chartMonthSelect) return renderCategoryChart(currentMonthKey());
+    chartMonthSelect.addEventListener("change", () => renderCategoryChart(chartMonthSelect.value));
+    try {
+        const res = await fetch("/api/available-months");
+        const months = await res.json();
+        months.forEach((key, i) => {
+            const option = document.createElement("option");
+            option.value = key;
+            option.textContent = monthLabel(key);
+            option.selected = i === 0;
+            chartMonthSelect.appendChild(option);
+        });
+        renderCategoryChart(chartMonthSelect.value);
+    } catch (err) {
+        renderCategoryChart(currentMonthKey());
     }
 }
 
-renderCategoryChart();
+initCategoryMonthPicker();
+renderLifetimeList();
 
-// "Highest spend" and "This month vs last month" now live as quick-action
-// chips inside the chat popup (see chat-widget.js) instead of buttons here —
-// same free /api/highest-spend and /api/month-comparison lookups, just
-// relocated so both live insight sources sit next to each other.
+// "Highest spend" and "This month vs last month" live as quick-action chips
+// inside the chat popup (see chat-widget.js): the same free /api/highest-spend
+// and /api/month-comparison lookups, next to each other.

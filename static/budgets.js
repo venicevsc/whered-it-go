@@ -112,12 +112,6 @@ function renderDonut(container, groups, grandTotal) {
 const budgetsList = document.getElementById("budgets-list");
 const monthSelect = document.getElementById("budget-month-select");
 
-function monthLabel(key) {
-    // "2026-09" -> "September 2026", built locally (no server round-trip).
-    const [year, month] = key.split("-").map(Number);
-    return new Date(year, month - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
-}
-
 function buildBudgetCard(b, month) {
     const card = document.createElement("div");
     card.className = "budget-card";

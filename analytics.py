@@ -524,3 +524,73 @@ def get_spending_insights(user_id):
         "anomalies": anomalies,
         "top_category": {"category": top_category[0], **top_category[1]} if top_category else None,
     }
+
+
+def get_category_spending(user_id, month=None):
+    """Net spend per category for one calendar month ("YYYY-MM"; None = the
+    current month) or, with month="all", across all time. Same shape the
+    category chart already reads: {category: {"total", "count", "avg"}}.
+    Plain aggregation, no AI."""
+    rows = _expense_rows(user_id)
+    if month != "all":
+        start, _ = _month_bounds(month)
+        prefix = start.strftime("%Y-%m")
+        rows = [e for e in rows if e["date"][:7] == prefix]
+
+    by_category = defaultdict(list)
+    for e in rows:
+        by_category[e["category"]].append(e["net_amount"])
+    return {
+        category: {"total": sum(amounts), "count": len(amounts), "avg": sum(amounts) / len(amounts)}
+        for category, amounts in by_category.items()
+    }
+
+
+def _next_due_date(due_day, today=None):
+    """The next date (today counts) that falls on `due_day` of a month. A day
+    past the end of a short month (31 in April) lands on that month's last day."""
+    today = today or datetime.now().date()
+    for offset in (0, 1):
+        year = today.year + (today.month - 1 + offset) // 12
+        month = (today.month - 1 + offset) % 12 + 1
+        first_of_next = datetime(year + (month // 12), month % 12 + 1, 1).date()
+        last_day = (first_of_next - timedelta(days=1)).day
+        candidate = datetime(year, month, min(due_day, last_day)).date()
+        if candidate >= today:
+            return candidate
+    return None
+
+
+def get_card_summary(user_id):
+    """Everything the Credit Card tab shows. Kept apart from the main
+    expenses on purpose: nothing here feeds the balance, the Home totals,
+    budgets or the chat.
+
+    owed = all charges - all payments (negative means the card is in credit)."""
+    settings = database.get_card_settings(user_id)
+    transactions = database.get_card_transactions(user_id)
+
+    charges = sum(t["amount"] for t in transactions if t["kind"] == "charge")
+    payments = sum(t["amount"] for t in transactions if t["kind"] == "payment")
+    owed = round(charges - payments, 2)
+
+    this_month = datetime.now().strftime("%Y-%m")
+    month_charges = [t for t in transactions if t["kind"] == "charge" and t["date"][:7] == this_month]
+    by_category = defaultdict(float)
+    for t in month_charges:
+        by_category[t["category"] or "uncategorized"] += t["amount"]
+
+    limit = settings["credit_limit"]
+    due = _next_due_date(settings["due_day"]) if settings["due_day"] else None
+    return {
+        "settings": settings,
+        "owed": owed,
+        "limit": limit,
+        "available": round(limit - owed, 2) if limit else None,
+        "utilization": round(owed / limit * 100, 1) if limit else None,
+        "month_charges": round(sum(t["amount"] for t in month_charges), 2),
+        "month_by_category": dict(sorted(by_category.items(), key=lambda kv: kv[1], reverse=True)),
+        "next_due": due.isoformat() if due else None,
+        "days_until_due": (due - datetime.now().date()).days if due else None,
+        "transactions": transactions,
+    }

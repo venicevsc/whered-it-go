@@ -70,6 +70,8 @@ button, input, select, option, textarea {
 }
 
 .app-title-text {
+    display: inline-block;
+    padding: 0 0.18em 0.12em 0.04em;
     font-style: italic;
     font-weight: 900;
     font-size: 3rem;
@@ -113,6 +115,7 @@ button, input, select, option, textarea {
 
 .tab-nav {
     display: flex;
+    flex-wrap: wrap;
     justify-content: center;
     gap: 8px;
 }
@@ -141,6 +144,11 @@ button, input, select, option, textarea {
 @media (max-width: 800px) {
     .page {
         padding: 16px 16px 24px;
+    }
+
+    .tab-btn {
+        padding: 8px 14px;
+        font-size: 0.9rem;
     }
 }
 
@@ -232,7 +240,7 @@ button:active {
     flex: 1;
 }
 
-input[type="text"] {
+input[type="text"], input[type="number"], input[type="date"] {
     padding: 12px 14px;
     border: 1px solid var(--border);
     border-radius: 14px;
@@ -257,9 +265,10 @@ input[type="text"] {
 
 .section-heading-row {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     justify-content: space-between;
     gap: 12px;
+    margin-bottom: 12px;
 }
 
 .section-heading-row .section-heading {
@@ -885,4 +894,109 @@ th {
     font-size: 0.8rem;
     background: var(--cream-bg);
     color: var(--text-primary);
+}
+
+
+/* ---------- Edit mode ---------- */
+
+.edit-mode .row-actions {
+    display: none;
+}
+
+.edit-mode .history td {
+    vertical-align: top;
+}
+
+.edit-mode .history td:first-child {
+    white-space: nowrap;
+}
+
+/* element + class, so this outranks the page-wide input[type="text"] style */
+input.edit-input,
+select.edit-input {
+    width: 100%;
+    min-width: 90px;
+    padding: 4px 8px;
+    font-size: 0.8rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--cream-card);
+    color: var(--text-primary);
+}
+
+.cell-category .edit-input + .edit-input {
+    margin-top: 4px;
+}
+
+.edit-status {
+    font-size: 0.75rem;
+    color: var(--mint-dark);
+    white-space: nowrap;
+}
+
+.edit-status--error {
+    color: var(--cherry);
+    white-space: normal;
+}
+
+.insight-total {
+    font-weight: 700;
+}
+
+/* ---------- Credit card tab ---------- */
+
+.card-summary {
+    margin-bottom: 12px;
+}
+
+.card-summary .stat-tile-value {
+    font-size: 1.5rem;
+}
+
+.card-utilization {
+    margin-bottom: 8px;
+}
+
+.card-utilization .hint {
+    margin-top: 6px;
+}
+
+.card-form {
+    flex-wrap: wrap;
+}
+
+.card-form input,
+.card-form select {
+    flex: 1 1 120px;
+    min-width: 0;
+}
+
+.card-form input[type="text"] {
+    flex: 2 1 160px;
+}
+
+.card-form--labeled {
+    align-items: flex-end;
+}
+
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1 1 120px;
+    min-width: 0;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+/* Inside a label the input is in a column, so the row-sized flex basis the
+   other card inputs use would turn into a height. */
+.card-form .field input[type="text"],
+.card-form .field input[type="number"] {
+    flex: none;
+    width: 100%;
+}
+
+.card-payment-row td:nth-child(4) {
+    color: var(--mint-dark);
 }

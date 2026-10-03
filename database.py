@@ -116,6 +116,32 @@ def init_db():
             ON budgets (user_id, category)
         """)
 
+        # Credit card tracker: deliberately separate from `expenses`, so card
+        # activity never touches the main balance or spending totals. One row
+        # per charge or payment; the card's limit/due day live in the settings
+        # table (one row per user).
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS card_transactions (
+                id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL DEFAULT 'charge',
+                amount REAL NOT NULL,
+                merchant TEXT,
+                category TEXT,
+                date TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+        """)
+        cur.execute("CREATE INDEX IF NOT EXISTS card_tx_user_date_idx ON card_transactions (user_id, date DESC)")
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS card_settings (
+                user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+                card_name TEXT,
+                credit_limit REAL,
+                due_day INTEGER
+            )
+        """)
+
         # Supabase exposes the public schema over its REST API, where the
         # publishable/anon key (which isn't a secret) is enough to reach any
         # table that doesn't have row level security. With RLS on and no
@@ -125,6 +151,8 @@ def init_db():
         cur.execute("ALTER TABLE expenses ENABLE ROW LEVEL SECURITY")
         cur.execute("ALTER TABLE categories ENABLE ROW LEVEL SECURITY")
         cur.execute("ALTER TABLE budgets ENABLE ROW LEVEL SECURITY")
+        cur.execute("ALTER TABLE card_transactions ENABLE ROW LEVEL SECURITY")
+        cur.execute("ALTER TABLE card_settings ENABLE ROW LEVEL SECURITY")
     conn.close()
 
 
@@ -145,6 +173,22 @@ def add_expense(user_id, raw_input, amount, category, description, merchant, typ
              merchant, purpose, purpose_category, date, datetime.now().isoformat()),
         )
     conn.close()
+
+
+def update_expense(user_id, expense_id, category, subcategory, merchant, description):
+    """Edit the label fields of one expense (no AI involved). Amount, date and
+    type are deliberately not editable here — those change the money, not the
+    labels. Returns False if the row doesn't exist or isn't this user's."""
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute(
+            """UPDATE expenses SET category = %s, subcategory = %s, merchant = %s, description = %s
+               WHERE id = %s AND user_id = %s""",
+            (category, subcategory, merchant, description, expense_id, user_id),
+        )
+        updated = cur.rowcount > 0
+    conn.close()
+    return updated
 
 
 def delete_expense(user_id, expense_id):
@@ -374,4 +418,67 @@ def delete_budget(user_id, category):
     conn = get_connection()
     with conn, conn.cursor() as cur:
         cur.execute("DELETE FROM budgets WHERE user_id = %s AND category = %s", (user_id, category))
+    conn.close()
+
+
+# ---------- Credit card tracker ----------
+
+def add_card_transaction(user_id, kind, amount, merchant=None, category=None, date=None):
+    """Log a card charge (kind='charge') or a payment toward the card
+    (kind='payment'). `date` defaults to today."""
+    if date is None:
+        date = datetime.now().strftime("%Y-%m-%d")
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO card_transactions (user_id, kind, amount, merchant, category, date)
+               VALUES (%s, %s, %s, %s, %s, %s)""",
+            (user_id, kind, amount, merchant, category, date),
+        )
+    conn.close()
+
+
+def get_card_transactions(user_id):
+    """Every card transaction for this user, newest first."""
+    conn = get_connection()
+    with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+        cur.execute(
+            """SELECT id, kind, amount, merchant, category, date
+               FROM card_transactions WHERE user_id = %s ORDER BY date DESC, id DESC""",
+            (user_id,),
+        )
+        rows = [dict(r) for r in cur.fetchall()]
+    conn.close()
+    return rows
+
+
+def delete_card_transaction(user_id, transaction_id):
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM card_transactions WHERE id = %s AND user_id = %s", (transaction_id, user_id))
+    conn.close()
+
+
+def get_card_settings(user_id):
+    """{card_name, credit_limit, due_day}; every field None until set."""
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute("SELECT card_name, credit_limit, due_day FROM card_settings WHERE user_id = %s", (user_id,))
+        row = cur.fetchone()
+    conn.close()
+    if not row:
+        return {"card_name": None, "credit_limit": None, "due_day": None}
+    return {"card_name": row[0], "credit_limit": row[1], "due_day": row[2]}
+
+
+def set_card_settings(user_id, card_name, credit_limit, due_day):
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO card_settings (user_id, card_name, credit_limit, due_day)
+               VALUES (%s, %s, %s, %s)
+               ON CONFLICT (user_id) DO UPDATE
+               SET card_name = EXCLUDED.card_name, credit_limit = EXCLUDED.credit_limit, due_day = EXCLUDED.due_day""",
+            (user_id, card_name, credit_limit, due_day),
+        )
     conn.close()

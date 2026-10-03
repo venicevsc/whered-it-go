@@ -12,14 +12,17 @@
 <body>
     {# One expense row, used by both the Recent list and the per-month lists. #}
     {% macro expense_row(e) %}
-    <tr class="{{ 'income-row' if e.type == 'income' else '' }}">
+    <tr class="{{ 'income-row' if e.type == 'income' else '' }}" data-id="{{ e.id }}"
+        data-category="{{ e.category }}" data-subcategory="{{ e.subcategory or '' }}"
+        data-merchant="{{ e.merchant or '' }}" data-description="{{ e.description or '' }}"
+        data-purpose="{{ e.purpose or '' }}">
         <td>{{ e.date[5:] }}</td>
-        <td>{{ e.merchant or "—" }}</td>
-        <td>{{ e.category }}{% if e.subcategory %}<span class="sub-tag">· {{ e.subcategory }}</span>{% endif %}</td>
-        <td>{{ e.description or "—" }}{% if e.purpose %}<span class="purpose-tag">→ {{ e.purpose }}</span>{% endif %}</td>
+        <td class="cell-merchant">{{ e.merchant or "—" }}</td>
+        <td class="cell-category">{{ e.category }}{% if e.subcategory %}<span class="sub-tag">· {{ e.subcategory }}</span>{% endif %}</td>
+        <td class="cell-description">{{ e.description or "—" }}{% if e.purpose %}<span class="purpose-tag">→ {{ e.purpose }}</span>{% endif %}</td>
         <td>${{ "%.2f"|format(e.amount) }}</td>
         <td>${{ "%.2f"|format(e.net_amount) }}</td>
-        <td>
+        <td class="cell-actions">
             <div class="row-actions">
                 {% if e.net_amount > 0 %}
                 <button class="repay-btn" data-id="{{ e.id }}" data-owed="{{ e.net_amount }}">+ Payback</button>
@@ -44,6 +47,7 @@
             <button type="button" class="tab-btn active" data-tab="home">Home</button>
             <button type="button" class="tab-btn" data-tab="details">Details</button>
             <button type="button" class="tab-btn" data-tab="budgets">Budgets</button>
+            <button type="button" class="tab-btn" data-tab="card">Credit Card</button>
         </nav>
     </header>
 
@@ -66,8 +70,12 @@
             </form>
             <p id="status-message"></p>
 
-            <h2 class="section-heading">Spending by Category</h2>
+            <div class="section-heading-row">
+                <h2 class="section-heading">Spending by Category</h2>
+                <select id="category-month-select" aria-label="Month"></select>
+            </div>
             <div class="chart-card">
+                <p id="category-chart-empty" class="chart-empty" hidden></p>
                 <svg id="category-chart" role="img" aria-label="Spending by category"></svg>
                 <div id="category-chart-tooltip" class="chart-tooltip" hidden>
                     <div class="tooltip-value"></div>
@@ -75,7 +83,10 @@
                 </div>
             </div>
 
-            <h2 class="section-heading">Recent Expenses</h2>
+            <div class="section-heading-row">
+                <h2 class="section-heading">Recent Expenses</h2>
+                <button type="button" class="chip-btn edit-toggle">Edit</button>
+            </div>
             <div class="history">
                 <table>
                     <thead>
@@ -89,12 +100,8 @@
         </section>
 
         <section class="tab-panel" data-tab-panel="details" hidden>
-            <h2 class="section-heading">Net by Category (incl. income)</h2>
-            <ul id="totals-list" class="insight-list">
-                {% for category, total in totals.items() %}
-                <li><span class="chart-label-text">{{ category }}</span><span class="chart-value-text">${{ "%.2f"|format(total) }}</span></li>
-                {% endfor %}
-            </ul>
+            <h2 class="section-heading">Lifetime Spending by Category</h2>
+            <ul id="lifetime-list" class="insight-list"></ul>
 
             <h2 class="section-heading">What getting there costs</h2>
             {% if activity_costs %}
@@ -120,7 +127,10 @@
             <p class="hint">Log a trip with where it's going, like "$6 round trip subway to pilates", and this will show what getting to each thing costs on top of the thing itself.</p>
             {% endif %}
 
-            <h2 class="section-heading">All Expenses</h2>
+            <div class="section-heading-row">
+                <h2 class="section-heading">All Expenses</h2>
+                <button type="button" class="chip-btn edit-toggle">Edit</button>
+            </div>
             {% for month_label, month_expenses, month_total, is_current in expenses_by_month %}
             <details class="month-group"{% if is_current %} open{% endif %}>
                 <summary class="month-group-heading">
@@ -193,6 +203,61 @@
             </form>
             <p id="category-status-message"></p>
         </section>
+
+        <section class="tab-panel" data-tab-panel="card" hidden>
+            <p class="hint">Tracked on its own — nothing here touches your balance, totals or budgets.</p>
+            <div id="card-summary" class="summary-row card-summary"></div>
+            <div id="card-utilization" class="card-utilization" hidden>
+                <div class="budget-bar-track"><div class="budget-bar-fill" id="card-utilization-fill"></div></div>
+                <p class="hint" id="card-utilization-text"></p>
+            </div>
+
+            <h2 class="section-heading">Add a charge or payment</h2>
+            <form id="card-add-form" class="entry-form card-form">
+                <select id="card-kind" aria-label="Type">
+                    <option value="charge">Charge</option>
+                    <option value="payment">Payment</option>
+                </select>
+                <input type="number" id="card-amount" placeholder="Amount" min="0.01" step="0.01" required>
+                <input type="text" id="card-merchant" placeholder="Merchant / note" autocomplete="off">
+                <select id="card-category" aria-label="Category">
+                    <option value="">Category…</option>
+                    {% for category in categories %}
+                    <option value="{{ category }}">{{ category }}</option>
+                    {% endfor %}
+                </select>
+                <input type="date" id="card-date" aria-label="Date">
+                <button type="submit" class="btn-cute">Add</button>
+            </form>
+            <p id="card-status-message"></p>
+
+            <h2 class="section-heading">This month on the card</h2>
+            <ul id="card-month-list" class="insight-list"></ul>
+
+            <h2 class="section-heading">Card details</h2>
+            <form id="card-settings-form" class="entry-form card-form card-form--labeled">
+                <label class="field">Card name
+                    <input type="text" id="card-name" placeholder="e.g. Sapphire" autocomplete="off">
+                </label>
+                <label class="field">Credit limit ($)
+                    <input type="number" id="card-limit" placeholder="5000" min="1" step="1">
+                </label>
+                <label class="field">Due day of month
+                    <input type="number" id="card-due-day" placeholder="1-31" min="1" max="31" step="1">
+                </label>
+                <button type="submit" class="btn-cute">Save</button>
+            </form>
+
+            <h2 class="section-heading">Transactions</h2>
+            <div class="history">
+                <table>
+                    <thead>
+                        <tr><th>Date</th><th>Merchant</th><th>Category</th><th>Amount</th><th></th></tr>
+                    </thead>
+                    <tbody id="card-transactions-body"></tbody>
+                </table>
+            </div>
+        </section>
     </div>
 
     <div class="chat-widget" id="chat-widget">
@@ -222,5 +287,7 @@
     <script src="{{ url_for('static', filename='chart.js') }}"></script>
     <script src="{{ url_for('static', filename='chat-widget.js') }}"></script>
     <script src="{{ url_for('static', filename='budgets.js') }}"></script>
+    <script src="{{ url_for('static', filename='edit.js') }}"></script>
+    <script src="{{ url_for('static', filename='card.js') }}"></script>
 </body>
 </html>
