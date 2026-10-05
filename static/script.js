@@ -91,6 +91,10 @@ document.querySelectorAll(".delete-btn").forEach((btn) => {
 const tabButtons = document.querySelectorAll(".tab-btn");
 const tabPanels = document.querySelectorAll("[data-tab-panel]");
 
+// Lots of actions reload the page; remember the open tab so a reload lands
+// back on it instead of on Home.
+const ACTIVE_TAB_KEY = "activeTab";
+
 tabButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
         const target = btn.dataset.tab;
@@ -99,8 +103,15 @@ tabButtons.forEach((btn) => {
         tabPanels.forEach((panel) => {
             panel.hidden = panel.dataset.tabPanel !== target;
         });
+        try { sessionStorage.setItem(ACTIVE_TAB_KEY, target); } catch (_) {}
     });
 });
+
+try {
+    const saved = sessionStorage.getItem(ACTIVE_TAB_KEY);
+    const savedBtn = saved && document.querySelector(`.tab-btn[data-tab="${saved}"]`);
+    if (savedBtn) savedBtn.click();
+} catch (_) {}
 
 // Sticky header shrinks once you scroll past it, back to full size at the top.
 const pageHeader = document.getElementById("page-header");

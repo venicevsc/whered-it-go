@@ -128,12 +128,20 @@ def index():
 @app.route("/add", methods=["POST"])
 @auth.login_required_api
 def add():
-    """Called when the user submits the 'add expense' form.
+    """Called when the user submits the 'add expense' form (or the Credit
+    Card tab's, which passes account "card" and optionally a date).
     Takes raw text, sends it through the LLM parser, saves the result."""
     user_id = auth.current_user_id()
     raw_input = request.json.get("text", "").strip()
     if not raw_input:
         return jsonify({"error": "No input provided"}), 400
+    account = "card" if request.json.get("account") == "card" else "cash"
+    date = (request.json.get("date") or "").strip() or None
+    if date:
+        try:
+            datetime.strptime(date, "%Y-%m-%d")
+        except ValueError:
+            return jsonify({"error": "Date must look like 2026-10-02"}), 400
 
     try:
         parsed = categorize.parse_expense(raw_input, database.get_categories(user_id))
@@ -141,6 +149,9 @@ def add():
         return jsonify({"error": "categorize.parse_expense() isn't implemented yet!"}), 501
     except Exception as e:
         return jsonify({"error": f"Couldn't parse that: {e}"}), 400
+
+    if account == "card" and parsed["type"] == "income":
+        return jsonify({"error": "That sounds like money coming in — log it on Home instead"}), 400
 
     database.add_expense(
         user_id,
@@ -153,6 +164,8 @@ def add():
         type=parsed.get("type", "expense"),
         purpose=parsed.get("purpose"),
         purpose_category=parsed.get("purpose_category"),
+        date=date,
+        account=account,
     )
     return jsonify({"success": True, "parsed": parsed})
 
@@ -360,44 +373,9 @@ def api_category_spending():
 @app.route("/api/card")
 @auth.login_required_api
 def api_card():
-    """Credit card tab data: owed/limit/utilization/due date + transactions."""
+    """Credit card tab data: this month's card spend against the monthly
+    budget, the due date, and every card charge."""
     return jsonify(analytics.get_card_summary(auth.current_user_id()))
-
-
-@app.route("/api/card/transactions", methods=["POST"])
-@auth.login_required_api
-def api_add_card_transaction():
-    body = request.json or {}
-    kind = body.get("kind")
-    try:
-        amount = float(body.get("amount"))
-    except (TypeError, ValueError):
-        amount = None
-    if kind not in ("charge", "payment") or amount is None or amount <= 0:
-        return jsonify({"error": "A kind (charge/payment) and a positive amount are required"}), 400
-
-    date = (body.get("date") or "").strip() or None
-    if date:
-        try:
-            datetime.strptime(date, "%Y-%m-%d")
-        except ValueError:
-            return jsonify({"error": "Date must look like 2026-10-02"}), 400
-
-    database.add_card_transaction(
-        auth.current_user_id(), kind, amount,
-        merchant=(body.get("merchant") or "").strip() or None,
-        # A payment pays down the card as a whole; it has no spending category.
-        category=None if kind == "payment" else (body.get("category") or "").strip() or None,
-        date=date,
-    )
-    return jsonify({"success": True})
-
-
-@app.route("/api/card/transactions/<int:transaction_id>", methods=["DELETE"])
-@auth.login_required_api
-def api_delete_card_transaction(transaction_id):
-    database.delete_card_transaction(auth.current_user_id(), transaction_id)
-    return jsonify({"success": True})
 
 
 @app.route("/api/card/settings", methods=["POST"])
@@ -405,14 +383,14 @@ def api_delete_card_transaction(transaction_id):
 def api_card_settings():
     body = request.json or {}
     try:
-        limit = float(body["credit_limit"]) if body.get("credit_limit") not in (None, "") else None
+        budget = float(body["monthly_budget"]) if body.get("monthly_budget") not in (None, "") else None
         due_day = int(body["due_day"]) if body.get("due_day") not in (None, "") else None
     except (TypeError, ValueError):
-        return jsonify({"error": "Limit and due day must be numbers"}), 400
-    if (limit is not None and limit <= 0) or (due_day is not None and not 1 <= due_day <= 31):
-        return jsonify({"error": "Limit must be positive and due day between 1 and 31"}), 400
+        return jsonify({"error": "Budget and due day must be numbers"}), 400
+    if (budget is not None and budget <= 0) or (due_day is not None and not 1 <= due_day <= 31):
+        return jsonify({"error": "Budget must be positive and due day between 1 and 31"}), 400
     database.set_card_settings(
-        auth.current_user_id(), (body.get("card_name") or "").strip() or None, limit, due_day,
+        auth.current_user_id(), (body.get("card_name") or "").strip() or None, budget, due_day,
     )
     return jsonify({"success": True})
 

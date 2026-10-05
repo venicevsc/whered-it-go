@@ -562,35 +562,34 @@ def _next_due_date(due_day, today=None):
 
 
 def get_card_summary(user_id):
-    """Everything the Credit Card tab shows. Kept apart from the main
-    expenses on purpose: nothing here feeds the balance, the Home totals,
-    budgets or the chat.
-
-    owed = all charges - all payments (negative means the card is in credit)."""
+    """Everything the Credit Card tab shows. Card charges are ordinary
+    expenses with account = 'card', so they already count in totals, charts
+    and budgets; this just pulls out the card's slice and checks this
+    month's card spend against the card's own monthly budget."""
     settings = database.get_card_settings(user_id)
-    transactions = database.get_card_transactions(user_id)
-
-    charges = sum(t["amount"] for t in transactions if t["kind"] == "charge")
-    payments = sum(t["amount"] for t in transactions if t["kind"] == "payment")
-    owed = round(charges - payments, 2)
+    charges = [e for e in _expense_rows(user_id) if e["account"] == "card"]
 
     this_month = datetime.now().strftime("%Y-%m")
-    month_charges = [t for t in transactions if t["kind"] == "charge" and t["date"][:7] == this_month]
+    month_charges = [e for e in charges if e["date"][:7] == this_month]
+    spent = round(sum(e["net_amount"] for e in month_charges), 2)
     by_category = defaultdict(float)
-    for t in month_charges:
-        by_category[t["category"] or "uncategorized"] += t["amount"]
+    for e in month_charges:
+        by_category[e["category"]] += e["net_amount"]
 
-    limit = settings["credit_limit"]
+    budget = settings["monthly_budget"]
     due = _next_due_date(settings["due_day"]) if settings["due_day"] else None
     return {
         "settings": settings,
-        "owed": owed,
-        "limit": limit,
-        "available": round(limit - owed, 2) if limit else None,
-        "utilization": round(owed / limit * 100, 1) if limit else None,
-        "month_charges": round(sum(t["amount"] for t in month_charges), 2),
+        "month_label": datetime.now().strftime("%B"),
+        "month_spent": spent,
+        "budget": budget,
+        "remaining": round(budget - spent, 2) if budget else None,
+        "percent_used": round(spent / budget * 100, 1) if budget else None,
         "month_by_category": dict(sorted(by_category.items(), key=lambda kv: kv[1], reverse=True)),
         "next_due": due.isoformat() if due else None,
         "days_until_due": (due - datetime.now().date()).days if due else None,
-        "transactions": transactions,
+        "transactions": [
+            {key: e[key] for key in ("id", "date", "merchant", "description", "category", "subcategory", "amount")}
+            for e in charges
+        ],
     }

@@ -77,6 +77,11 @@ def init_db():
         cur.execute("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS subcategory TEXT")
         cur.execute("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS purpose TEXT")
         cur.execute("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS purpose_category TEXT")
+        # Which money it came out of: 'cash' (your own balance) or 'card' (the
+        # credit card, which someone else pays off). Card spending still counts
+        # everywhere spending counts — totals, charts, budgets, chat — it just
+        # doesn't come out of the balance.
+        cur.execute("ALTER TABLE expenses ADD COLUMN IF NOT EXISTS account TEXT NOT NULL DEFAULT 'cash'")
         # Every query filters by user_id and sorts by date; a foreign key
         # column isn't indexed automatically in Postgres.
         cur.execute("CREATE INDEX IF NOT EXISTS expenses_user_date_idx ON expenses (user_id, date DESC)")
@@ -116,10 +121,9 @@ def init_db():
             ON budgets (user_id, category)
         """)
 
-        # Credit card tracker: deliberately separate from `expenses`, so card
-        # activity never touches the main balance or spending totals. One row
-        # per charge or payment; the card's limit/due day live in the settings
-        # table (one row per user).
+        # Credit card. Card charges now live in `expenses` (account = 'card') so
+        # they get categorized like everything else; card_transactions is the
+        # older hand-logged table, kept only so its charges can be moved over.
         cur.execute("""
             CREATE TABLE IF NOT EXISTS card_transactions (
                 id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -132,14 +136,31 @@ def init_db():
                 created_at TIMESTAMPTZ NOT NULL DEFAULT now()
             )
         """)
-        cur.execute("CREATE INDEX IF NOT EXISTS card_tx_user_date_idx ON card_transactions (user_id, date DESC)")
+        cur.execute("""
+            INSERT INTO expenses (user_id, raw_input, amount, description, type, category,
+                                  merchant, reimbursed_amount, date, created_at, account)
+            SELECT user_id, COALESCE(merchant, 'card charge'), amount, merchant, 'expense',
+                   COALESCE(category, 'other'), merchant, 0, date, created_at::text, 'card'
+            FROM card_transactions WHERE kind = 'charge'
+        """)
+        cur.execute("DELETE FROM card_transactions WHERE kind = 'charge'")
+
         cur.execute("""
             CREATE TABLE IF NOT EXISTS card_settings (
                 user_id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
                 card_name TEXT,
-                credit_limit REAL,
+                monthly_budget REAL,
                 due_day INTEGER
             )
+        """)
+        # The card used to track a credit limit; it's a monthly spending budget now.
+        cur.execute("""
+            DO $$ BEGIN
+                IF EXISTS (SELECT 1 FROM information_schema.columns
+                           WHERE table_name = 'card_settings' AND column_name = 'credit_limit') THEN
+                    ALTER TABLE card_settings RENAME COLUMN credit_limit TO monthly_budget;
+                END IF;
+            END $$
         """)
 
         # Supabase exposes the public schema over its REST API, where the
@@ -157,8 +178,9 @@ def init_db():
 
 
 def add_expense(user_id, raw_input, amount, category, description, merchant, type='expense',
-                date=None, subcategory=None, purpose=None, purpose_category=None):
-    """Insert one expense row for this user. `date` defaults to today if not given."""
+                date=None, subcategory=None, purpose=None, purpose_category=None, account='cash'):
+    """Insert one expense row for this user. `date` defaults to today if not given;
+    `account` is 'cash' or 'card'."""
     if date is None:
         date = datetime.now().strftime("%Y-%m-%d")
 
@@ -167,10 +189,10 @@ def add_expense(user_id, raw_input, amount, category, description, merchant, typ
         cur.execute(
             """INSERT INTO expenses
                (user_id, raw_input, amount, description, type, category, subcategory,
-                merchant, purpose, purpose_category, reimbursed_amount, date, created_at)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, %s, %s)""",
+                merchant, purpose, purpose_category, reimbursed_amount, date, created_at, account)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, %s, %s, %s)""",
             (user_id, raw_input, amount, description, type, category, subcategory,
-             merchant, purpose, purpose_category, date, datetime.now().isoformat()),
+             merchant, purpose, purpose_category, date, datetime.now().isoformat(), account),
         )
     conn.close()
 
@@ -249,14 +271,15 @@ def get_totals_by_category(user_id):
 
 
 def get_balance(user_id):
-    """Return this user's net balance: total income minus total net expenses."""
+    """Return this user's net balance: total income minus total net expenses.
+    Card charges are left out — the card gets paid off from someone else's money."""
     conn = get_connection()
     with conn, conn.cursor() as cur:
         cur.execute(
             """SELECT SUM(
             CASE WHEN type = 'income' THEN amount
             ELSE -(amount - reimbursed_amount) END
-            ) FROM expenses WHERE user_id = %s""",
+            ) FROM expenses WHERE user_id = %s AND account <> 'card'""",
             (user_id,),
         )
         row = cur.fetchone()
@@ -421,64 +444,28 @@ def delete_budget(user_id, category):
     conn.close()
 
 
-# ---------- Credit card tracker ----------
-
-def add_card_transaction(user_id, kind, amount, merchant=None, category=None, date=None):
-    """Log a card charge (kind='charge') or a payment toward the card
-    (kind='payment'). `date` defaults to today."""
-    if date is None:
-        date = datetime.now().strftime("%Y-%m-%d")
-    conn = get_connection()
-    with conn, conn.cursor() as cur:
-        cur.execute(
-            """INSERT INTO card_transactions (user_id, kind, amount, merchant, category, date)
-               VALUES (%s, %s, %s, %s, %s, %s)""",
-            (user_id, kind, amount, merchant, category, date),
-        )
-    conn.close()
-
-
-def get_card_transactions(user_id):
-    """Every card transaction for this user, newest first."""
-    conn = get_connection()
-    with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-        cur.execute(
-            """SELECT id, kind, amount, merchant, category, date
-               FROM card_transactions WHERE user_id = %s ORDER BY date DESC, id DESC""",
-            (user_id,),
-        )
-        rows = [dict(r) for r in cur.fetchall()]
-    conn.close()
-    return rows
-
-
-def delete_card_transaction(user_id, transaction_id):
-    conn = get_connection()
-    with conn, conn.cursor() as cur:
-        cur.execute("DELETE FROM card_transactions WHERE id = %s AND user_id = %s", (transaction_id, user_id))
-    conn.close()
-
+# ---------- Credit card ----------
 
 def get_card_settings(user_id):
-    """{card_name, credit_limit, due_day}; every field None until set."""
+    """{card_name, monthly_budget, due_day}; every field None until set."""
     conn = get_connection()
     with conn, conn.cursor() as cur:
-        cur.execute("SELECT card_name, credit_limit, due_day FROM card_settings WHERE user_id = %s", (user_id,))
+        cur.execute("SELECT card_name, monthly_budget, due_day FROM card_settings WHERE user_id = %s", (user_id,))
         row = cur.fetchone()
     conn.close()
     if not row:
-        return {"card_name": None, "credit_limit": None, "due_day": None}
-    return {"card_name": row[0], "credit_limit": row[1], "due_day": row[2]}
+        return {"card_name": None, "monthly_budget": None, "due_day": None}
+    return {"card_name": row[0], "monthly_budget": row[1], "due_day": row[2]}
 
 
-def set_card_settings(user_id, card_name, credit_limit, due_day):
+def set_card_settings(user_id, card_name, monthly_budget, due_day):
     conn = get_connection()
     with conn, conn.cursor() as cur:
         cur.execute(
-            """INSERT INTO card_settings (user_id, card_name, credit_limit, due_day)
+            """INSERT INTO card_settings (user_id, card_name, monthly_budget, due_day)
                VALUES (%s, %s, %s, %s)
                ON CONFLICT (user_id) DO UPDATE
-               SET card_name = EXCLUDED.card_name, credit_limit = EXCLUDED.credit_limit, due_day = EXCLUDED.due_day""",
-            (user_id, card_name, credit_limit, due_day),
+               SET card_name = EXCLUDED.card_name, monthly_budget = EXCLUDED.monthly_budget, due_day = EXCLUDED.due_day""",
+            (user_id, card_name, monthly_budget, due_day),
         )
     conn.close()

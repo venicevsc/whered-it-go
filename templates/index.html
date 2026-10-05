@@ -17,7 +17,7 @@
         data-merchant="{{ e.merchant or '' }}" data-description="{{ e.description or '' }}"
         data-purpose="{{ e.purpose or '' }}">
         <td>{{ e.date[5:] }}</td>
-        <td class="cell-merchant">{{ e.merchant or "—" }}</td>
+        <td class="cell-merchant">{{ e.merchant or "—" }}{% if e.account == 'card' %}<span class="card-tag">card</span>{% endif %}</td>
         <td class="cell-category">{{ e.category }}{% if e.subcategory %}<span class="sub-tag">· {{ e.subcategory }}</span>{% endif %}</td>
         <td class="cell-description">{{ e.description or "—" }}{% if e.purpose %}<span class="purpose-tag">→ {{ e.purpose }}</span>{% endif %}</td>
         <td>${{ "%.2f"|format(e.amount) }}</td>
@@ -48,6 +48,7 @@
             <button type="button" class="tab-btn" data-tab="details">Details</button>
             <button type="button" class="tab-btn" data-tab="budgets">Budgets</button>
             <button type="button" class="tab-btn" data-tab="card">Credit Card</button>
+            <button type="button" class="tab-btn" data-tab="settings">Settings</button>
         </nav>
     </header>
 
@@ -171,6 +172,53 @@
                 <button type="submit" class="btn-cute">Set budget</button>
             </form>
             <p id="budget-status-message"></p>
+        </section>
+
+        <section class="tab-panel" data-tab-panel="card" hidden>
+            <p class="hint">Card charges count as spending everywhere (Details, charts, budgets) but don't come out of your balance.</p>
+            <div id="card-summary" class="summary-row card-summary"></div>
+            <div id="card-budget" class="card-budget" hidden>
+                <div class="budget-bar-track"><div class="budget-bar-fill" id="card-budget-fill"></div></div>
+                <p class="hint" id="card-budget-text"></p>
+            </div>
+
+            <h2 class="section-heading">Add a card charge</h2>
+            <form id="card-add-form" class="entry-form card-form">
+                <input type="text" id="card-input" placeholder='e.g. "$62 groceries at trader joes"' autocomplete="off" required>
+                <input type="date" id="card-date" aria-label="Date">
+                <button type="submit" class="btn-cute">Add</button>
+            </form>
+            <p id="card-status-message"></p>
+
+            <h2 class="section-heading">This month on the card</h2>
+            <ul id="card-month-list" class="insight-list"></ul>
+
+            <h2 class="section-heading">Transactions</h2>
+            <div class="history">
+                <table>
+                    <thead>
+                        <tr><th>Date</th><th>Merchant</th><th>Category</th><th>Amount</th><th></th></tr>
+                    </thead>
+                    <tbody id="card-transactions-body"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="tab-panel" data-tab-panel="settings" hidden>
+            <h2 class="section-heading">Credit card</h2>
+            <form id="card-settings-form" class="entry-form card-form card-form--labeled">
+                <label class="field">Card name
+                    <input type="text" id="card-name" placeholder="e.g. Sapphire" autocomplete="off">
+                </label>
+                <label class="field">Monthly budget ($)
+                    <input type="number" id="card-budget-input" placeholder="300" min="1" step="1">
+                </label>
+                <label class="field">Due day of month
+                    <input type="number" id="card-due-day" placeholder="1-31" min="1" max="31" step="1">
+                </label>
+                <button type="submit" class="btn-cute">Save</button>
+            </form>
+            <p id="card-settings-status"></p>
 
             <h2 class="section-heading">Manage Categories</h2>
             <div id="categories-manager" class="categories-manager">
@@ -202,61 +250,6 @@
                 <button type="submit" class="btn-cute">Add category</button>
             </form>
             <p id="category-status-message"></p>
-        </section>
-
-        <section class="tab-panel" data-tab-panel="card" hidden>
-            <p class="hint">Tracked on its own — nothing here touches your balance, totals or budgets.</p>
-            <div id="card-summary" class="summary-row card-summary"></div>
-            <div id="card-utilization" class="card-utilization" hidden>
-                <div class="budget-bar-track"><div class="budget-bar-fill" id="card-utilization-fill"></div></div>
-                <p class="hint" id="card-utilization-text"></p>
-            </div>
-
-            <h2 class="section-heading">Add a charge or payment</h2>
-            <form id="card-add-form" class="entry-form card-form">
-                <select id="card-kind" aria-label="Type">
-                    <option value="charge">Charge</option>
-                    <option value="payment">Payment</option>
-                </select>
-                <input type="number" id="card-amount" placeholder="Amount" min="0.01" step="0.01" required>
-                <input type="text" id="card-merchant" placeholder="Merchant / note" autocomplete="off">
-                <select id="card-category" aria-label="Category">
-                    <option value="">Category…</option>
-                    {% for category in categories %}
-                    <option value="{{ category }}">{{ category }}</option>
-                    {% endfor %}
-                </select>
-                <input type="date" id="card-date" aria-label="Date">
-                <button type="submit" class="btn-cute">Add</button>
-            </form>
-            <p id="card-status-message"></p>
-
-            <h2 class="section-heading">This month on the card</h2>
-            <ul id="card-month-list" class="insight-list"></ul>
-
-            <h2 class="section-heading">Card details</h2>
-            <form id="card-settings-form" class="entry-form card-form card-form--labeled">
-                <label class="field">Card name
-                    <input type="text" id="card-name" placeholder="e.g. Sapphire" autocomplete="off">
-                </label>
-                <label class="field">Credit limit ($)
-                    <input type="number" id="card-limit" placeholder="5000" min="1" step="1">
-                </label>
-                <label class="field">Due day of month
-                    <input type="number" id="card-due-day" placeholder="1-31" min="1" max="31" step="1">
-                </label>
-                <button type="submit" class="btn-cute">Save</button>
-            </form>
-
-            <h2 class="section-heading">Transactions</h2>
-            <div class="history">
-                <table>
-                    <thead>
-                        <tr><th>Date</th><th>Merchant</th><th>Category</th><th>Amount</th><th></th></tr>
-                    </thead>
-                    <tbody id="card-transactions-body"></tbody>
-                </table>
-            </div>
         </section>
     </div>
 

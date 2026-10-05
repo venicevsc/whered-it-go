@@ -1,17 +1,19 @@
-// card.js — the Credit Card tab. Its own little tracker, separate from the
-// main expenses: charges and payments you log by hand (no AI, no cost), with
-// what you owe, how much of the limit is used, and when the next payment is due.
+// card.js — the Credit Card tab. Card charges are typed in like any expense
+// and AI-categorized (food -> groceries), then saved as regular expenses
+// marked account "card": they count as spending everywhere, but stay out of
+// the balance. Here they're checked against the card's monthly budget.
 
 const cardEls = {
     summary: document.getElementById("card-summary"),
-    utilization: document.getElementById("card-utilization"),
-    utilizationFill: document.getElementById("card-utilization-fill"),
-    utilizationText: document.getElementById("card-utilization-text"),
+    budget: document.getElementById("card-budget"),
+    budgetFill: document.getElementById("card-budget-fill"),
+    budgetText: document.getElementById("card-budget-text"),
     monthList: document.getElementById("card-month-list"),
     body: document.getElementById("card-transactions-body"),
     addForm: document.getElementById("card-add-form"),
     settingsForm: document.getElementById("card-settings-form"),
     status: document.getElementById("card-status-message"),
+    settingsStatus: document.getElementById("card-settings-status"),
 };
 
 function cardMoney(n) {
@@ -37,7 +39,7 @@ function statTile(label, value, valueClass) {
 }
 
 function formatDue(summary) {
-    if (summary.next_due === null) return { text: "—", note: "set a due day below" };
+    if (summary.next_due === null) return { text: "—", note: "set a due day in Settings" };
     const [y, m, d] = summary.next_due.split("-").map(Number);
     const date = new Date(y, m - 1, d).toLocaleDateString(undefined, { month: "short", day: "numeric" });
     const days = summary.days_until_due;
@@ -47,29 +49,30 @@ function formatDue(summary) {
 
 function renderCardSummary(summary) {
     const due = formatDue(summary);
-    cardEls.summary.replaceChildren(
-        statTile("Owed", cardMoney(summary.owed), summary.owed > 0 ? "stat-tile-value--spend" : ""),
-        statTile("Charged this month", cardMoney(summary.month_charges)),
-        statTile("Payment due", due.text),
-    );
-    // The "when" note sits under the date tile as a hint, not a fourth tile.
-    const dueTile = cardEls.summary.lastElementChild;
+    const tiles = [statTile(`Spent (${summary.month_label})`, cardMoney(summary.month_spent), "stat-tile-value--spend")];
+    if (summary.budget) {
+        const over = summary.remaining < 0;
+        tiles.push(statTile(over ? "Over budget by" : "Left this month",
+            cardMoney(Math.abs(summary.remaining)), over ? "stat-tile-value--spend" : ""));
+    }
+    tiles.push(statTile("Payment due", due.text));
+    cardEls.summary.replaceChildren(...tiles);
+    // The "when" note sits under the date tile as a hint, not another tile.
     const note = document.createElement("p");
     note.className = "hint";
     note.textContent = due.note;
-    dueTile.appendChild(note);
+    cardEls.summary.lastElementChild.appendChild(note);
 
-    if (summary.limit) {
-        const percent = summary.utilization;
-        cardEls.utilization.hidden = false;
-        cardEls.utilizationFill.style.width = `${Math.max(Math.min(percent, 100), 0)}%`;
-        // 30% is the usual rule of thumb for healthy credit utilization.
-        cardEls.utilizationFill.className = "budget-bar-fill" +
-            (percent >= 70 ? " budget-bar-fill--over" : percent >= 30 ? " budget-bar-fill--warn" : "");
-        cardEls.utilizationText.textContent =
-            `${percent}% of your ${cardMoney(summary.limit)} limit used · ${cardMoney(summary.available)} available`;
+    if (summary.budget) {
+        const percent = summary.percent_used;
+        cardEls.budget.hidden = false;
+        cardEls.budgetFill.style.width = `${Math.max(Math.min(percent, 100), 0)}%`;
+        cardEls.budgetFill.className = "budget-bar-fill" +
+            (percent >= 100 ? " budget-bar-fill--over" : percent >= 80 ? " budget-bar-fill--warn" : "");
+        cardEls.budgetText.textContent =
+            `${percent}% of your ${cardMoney(summary.budget)} monthly budget · resets on the 1st`;
     } else {
-        cardEls.utilization.hidden = true;
+        cardEls.budget.hidden = true;
     }
 }
 
@@ -109,20 +112,22 @@ function renderCardTransactions(transactions) {
 
     transactions.forEach((t) => {
         const row = document.createElement("tr");
-        const isPayment = t.kind === "payment";
-        if (isPayment) row.className = "card-payment-row";
-
-        const cells = [
-            t.date.slice(5),
-            t.merchant || (isPayment ? "Payment" : "—"),
-            t.category || "—",
-            `${isPayment ? "−" : ""}${cardMoney(t.amount)}`,
-        ];
-        cells.forEach((text) => {
-            const cell = document.createElement("td");
-            cell.textContent = text; // merchant is user data -> textContent, never innerHTML
-            row.appendChild(cell);
-        });
+        // User data -> textContent, never innerHTML.
+        const dateCell = document.createElement("td");
+        dateCell.textContent = t.date.slice(5);
+        const merchantCell = document.createElement("td");
+        merchantCell.textContent = t.merchant || t.description || "—";
+        const categoryCell = document.createElement("td");
+        categoryCell.textContent = t.category;
+        if (t.subcategory) {
+            const sub = document.createElement("span");
+            sub.className = "sub-tag";
+            sub.textContent = `· ${t.subcategory}`;
+            categoryCell.appendChild(sub);
+        }
+        const amountCell = document.createElement("td");
+        amountCell.textContent = cardMoney(t.amount);
+        row.append(dateCell, merchantCell, categoryCell, amountCell);
 
         const actions = document.createElement("td");
         const del = document.createElement("button");
@@ -130,10 +135,11 @@ function renderCardTransactions(transactions) {
         del.className = "delete-btn";
         del.innerHTML = '<span class="delete-x">×</span><span class="delete-label">Delete</span>';
         del.addEventListener("click", async () => {
-            if (!confirm("Delete this card entry? This can't be undone.")) return;
+            if (!confirm("Delete this card charge? This can't be undone.")) return;
             try {
-                await fetch(`/api/card/transactions/${t.id}`, { method: "DELETE" });
-                loadCard();
+                await fetch(`/delete/${t.id}`, { method: "POST" });
+                // It's an expense too, so Home/Details need the fresh numbers.
+                window.location.reload();
             } catch (err) {
                 alert("Something went wrong: " + err.message);
             }
@@ -160,7 +166,7 @@ async function loadCard() {
     // Prefill the details form, but don't clobber what someone is typing.
     if (!cardEls.settingsForm.contains(document.activeElement)) {
         document.getElementById("card-name").value = summary.settings.card_name || "";
-        document.getElementById("card-limit").value = summary.settings.credit_limit || "";
+        document.getElementById("card-budget-input").value = summary.settings.monthly_budget || "";
         document.getElementById("card-due-day").value = summary.settings.due_day || "";
     }
 }
@@ -168,39 +174,23 @@ async function loadCard() {
 if (cardEls.addForm) {
     document.getElementById("card-date").value = localToday();
 
-    // Payments pay down the whole card, so they don't get a spending category.
-    const kindSelect = document.getElementById("card-kind");
-    const categorySelect = document.getElementById("card-category");
-    kindSelect.addEventListener("change", () => {
-        const isPayment = kindSelect.value === "payment";
-        categorySelect.disabled = isPayment;
-        if (isPayment) categorySelect.value = "";
-    });
-
     cardEls.addForm.addEventListener("submit", async (e) => {
         e.preventDefault();
-        const payload = {
-            kind: document.getElementById("card-kind").value,
-            amount: document.getElementById("card-amount").value,
-            merchant: document.getElementById("card-merchant").value,
-            category: categorySelect.value,
-            date: document.getElementById("card-date").value,
-        };
+        const text = document.getElementById("card-input").value.trim();
+        if (!text) return;
+        cardEls.status.textContent = "Parsing...";
         try {
-            const res = await fetch("/api/card/transactions", {
+            const res = await fetch("/add", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload),
+                body: JSON.stringify({ text, account: "card", date: document.getElementById("card-date").value }),
             });
             const data = await res.json();
             if (!res.ok) {
                 cardEls.status.textContent = "Error: " + data.error;
                 return;
             }
-            cardEls.status.textContent = "";
-            document.getElementById("card-amount").value = "";
-            document.getElementById("card-merchant").value = "";
-            loadCard();
+            window.location.reload();
         } catch (err) {
             cardEls.status.textContent = "Something went wrong: " + err.message;
         }
@@ -214,19 +204,19 @@ if (cardEls.addForm) {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     card_name: document.getElementById("card-name").value,
-                    credit_limit: document.getElementById("card-limit").value,
+                    monthly_budget: document.getElementById("card-budget-input").value,
                     due_day: document.getElementById("card-due-day").value,
                 }),
             });
             const data = await res.json();
             if (!res.ok) {
-                cardEls.status.textContent = "Error: " + data.error;
+                cardEls.settingsStatus.textContent = "Error: " + data.error;
                 return;
             }
-            cardEls.status.textContent = "Saved ✓";
+            cardEls.settingsStatus.textContent = "Saved ✓";
             loadCard();
         } catch (err) {
-            cardEls.status.textContent = "Something went wrong: " + err.message;
+            cardEls.settingsStatus.textContent = "Something went wrong: " + err.message;
         }
     });
 
