@@ -205,6 +205,23 @@
         </section>
 
         <section class="tab-panel" data-tab-panel="settings" hidden>
+            <h2 class="section-heading">Reconcile with Chase</h2>
+            <p class="hint">Missing money? Upload a Chase statement PDF or an account-activity CSV and I'll show what's on it that isn't in your tracker. The file is read once and not stored. Free — no AI.</p>
+            <form id="reconcile-form" class="entry-form card-form card-form--labeled">
+                <label class="field">File (PDF or CSV)
+                    <input type="file" id="reconcile-file" accept=".pdf,.csv,application/pdf,text/csv" required>
+                </label>
+                <label class="field">Account
+                    <select id="reconcile-account">
+                        <option value="cash">Checking / debit</option>
+                        <option value="card">Credit card</option>
+                    </select>
+                </label>
+                <button type="submit" class="btn-cute">Compare</button>
+            </form>
+            <p id="reconcile-status"></p>
+            <div id="reconcile-results"></div>
+
             <h2 class="section-heading">Credit card</h2>
             <form id="card-settings-form" class="entry-form card-form card-form--labeled">
                 <label class="field">Card name
@@ -282,5 +299,6 @@
     <script src="{{ url_for('static', filename='budgets.js') }}"></script>
     <script src="{{ url_for('static', filename='edit.js') }}"></script>
     <script src="{{ url_for('static', filename='card.js') }}"></script>
+    <script src="{{ url_for('static', filename='reconcile.js') }}"></script>
 </body>
 </html>

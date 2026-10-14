@@ -18,6 +18,7 @@ import categorize
 import chatbot
 import analytics
 import auth
+import reconcile
 
 app = Flask(__name__)
 
@@ -391,6 +392,60 @@ def api_card_settings():
         return jsonify({"error": "Budget must be positive and due day between 1 and 31"}), 400
     database.set_card_settings(
         auth.current_user_id(), (body.get("card_name") or "").strip() or None, budget, due_day,
+    )
+    return jsonify({"success": True})
+
+
+@app.route("/api/reconcile", methods=["POST"])
+@auth.login_required_api
+def api_reconcile():
+    """Compare an uploaded Chase CSV or statement PDF with the expenses logged
+    for one account ("cash" or "card"). Nothing from the file is stored."""
+    upload = request.files.get("file")
+    if not upload:
+        return jsonify({"error": "Choose a file first"}), 400
+    account = "card" if request.form.get("account") == "card" else "cash"
+    try:
+        raw = upload.read(2_000_001)
+        if len(raw) > 2_000_000:
+            return jsonify({"error": "That file is too big — export a shorter date range"}), 400
+        if raw.startswith(b"%PDF"):
+            rows = reconcile.parse_statement_pdf(raw)
+        else:
+            rows = reconcile.parse_bank_csv(raw.decode("utf-8-sig"))
+    except UnicodeDecodeError:
+        return jsonify({"error": "That doesn't look like a CSV or a statement PDF"}), 400
+    except reconcile.CsvError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify(reconcile.reconcile(auth.current_user_id(), rows, account))
+
+
+@app.route("/api/reconcile/add", methods=["POST"])
+@auth.login_required_api
+def api_reconcile_add():
+    """Log one statement row as an expense (or income) — a plain insert, no AI."""
+    user_id = auth.current_user_id()
+    body = request.json or {}
+    try:
+        amount = float(body.get("amount"))
+        datetime.strptime(body.get("date") or "", "%Y-%m-%d")
+    except (TypeError, ValueError):
+        return jsonify({"error": "A valid amount and date are required"}), 400
+    category = (body.get("category") or "").strip()
+    account = "card" if body.get("account") == "card" else "cash"
+    kind = "income" if body.get("type") == "income" else "expense"
+    if amount <= 0:
+        return jsonify({"error": "Amount must be positive"}), 400
+    if kind == "income" and account == "card":
+        return jsonify({"error": "Card payments aren't logged as income"}), 400
+    if category not in database.get_categories(user_id):
+        return jsonify({"error": f"Unknown category {category}"}), 400
+
+    description = " ".join((body.get("description") or "").split())[:200] or None
+    database.add_expense(
+        user_id, raw_input=f"imported from bank CSV: {description or ''}".strip(), amount=amount,
+        category=category, description=None, merchant=description, type=kind,
+        date=body["date"], account=account,
     )
     return jsonify({"success": True})
 
