@@ -1,4 +1,4 @@
-# WIT — Where Is The money
+# WIT
 
 A personal expense tracker with AI categorization, budgets, bank sync and a chatbot that answers questions about your spending.
 
