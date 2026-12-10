@@ -23,6 +23,7 @@ function showRowView(tr) {
     const category = tr.querySelector(".cell-category");
     const description = tr.querySelector(".cell-description");
 
+    tr.querySelector(".cell-date").textContent = (tr.dataset.date || "").slice(5);
     merchant.textContent = tr.dataset.merchant || "—";
 
     category.textContent = tr.dataset.category;
@@ -78,9 +79,12 @@ function showRowEditor(tr) {
     const taxonomy = editTaxonomy;
     const staleStatus = tr.querySelector(".edit-status");
     if (staleStatus) staleStatus.remove();
+    // Money coming in has its own short list of categories and no subcategories.
+    const isIncome = tr.dataset.type === "income";
+    const incomeNames = (document.body.dataset.incomeCategories || "").split(",").filter(Boolean);
     // A category that was since deleted/renamed still has to show up, or the
     // select would silently jump to the first option and save the wrong thing.
-    const categoryNames = Object.keys(taxonomy);
+    const categoryNames = isIncome ? incomeNames : Object.keys(taxonomy);
     if (!categoryNames.includes(tr.dataset.category)) categoryNames.push(tr.dataset.category);
 
     const subsFor = (category) => {
@@ -92,9 +96,12 @@ function showRowEditor(tr) {
     };
 
     const categorySelect = buildSelect(categoryNames, tr.dataset.category);
-    let subSelect = buildSelect(subsFor(tr.dataset.category), tr.dataset.subcategory, "(no subcategory)");
+    let subSelect = buildSelect(isIncome ? [] : subsFor(tr.dataset.category), tr.dataset.subcategory, "(no subcategory)");
+    subSelect.hidden = isIncome;
     const merchantInput = buildTextInput(tr.dataset.merchant, "merchant");
     const descriptionInput = buildTextInput(tr.dataset.description, "description");
+    const dateInput = Object.assign(document.createElement("input"), { type: "date", className: "edit-input", value: tr.dataset.date || "" });
+    tr.querySelector(".cell-date").replaceChildren(dateInput);
 
     const categoryCell = tr.querySelector(".cell-category");
     categoryCell.textContent = "";
@@ -114,6 +121,7 @@ function showRowEditor(tr) {
             subcategory: subSelect.value,
             merchant: merchantInput.value,
             description: descriptionInput.value,
+            date: dateInput.value,
         };
         try {
             const res = await fetch(`/api/expenses/${tr.dataset.id}`, {
@@ -127,6 +135,16 @@ function showRowEditor(tr) {
             tr.dataset.subcategory = payload.subcategory;
             tr.dataset.merchant = payload.merchant.trim();
             tr.dataset.description = payload.description.trim();
+            const dateChanged = payload.date && payload.date !== tr.dataset.date;
+            if (payload.date) tr.dataset.date = payload.date;
+            else dateInput.value = tr.dataset.date;   // a cleared date keeps the old one
+            if (dateChanged) {
+                // It may now belong to a different month: reload (staying in edit mode)
+                // so the month lists, totals and chart all agree.
+                sessionStorage.setItem("wit-edit-mode", "1");
+                window.location.reload();
+                return;
+            }
             status.textContent = "Saved ✓";
             // The same expense can appear in both Recent (Home) and All Expenses
             // (Details): bring the other copy in line so it can't show stale values.
@@ -145,7 +163,9 @@ function showRowEditor(tr) {
         }
     };
 
+    dateInput.addEventListener("change", save);
     categorySelect.addEventListener("change", () => {
+        if (isIncome) return save();
         // A subcategory belongs to one category, so changing the category clears it.
         const fresh = buildSelect(subsFor(categorySelect.value), "", "(no subcategory)");
         fresh.addEventListener("change", save);
@@ -178,3 +198,11 @@ async function setEditMode(on) {
 document.querySelectorAll(".edit-toggle").forEach((btn) => {
     btn.addEventListener("click", () => setEditMode(!editModeOn));
 });
+
+// Coming back from a date change (which reloads): pick edit mode back up.
+try {
+    if (sessionStorage.getItem("wit-edit-mode") === "1") {
+        sessionStorage.removeItem("wit-edit-mode");
+        setEditMode(true);
+    }
+} catch (err) { /* storage can be blocked; edit mode just stays off */ }

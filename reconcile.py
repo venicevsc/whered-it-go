@@ -15,6 +15,7 @@ In both, a negative Amount is money out and a positive one is money in.
 
 import csv
 import io
+import itertools
 import logging
 import re
 from datetime import date, datetime, timedelta
@@ -166,24 +167,68 @@ def parse_statement_pdf(data):
     return rows
 
 
-def _match(bank_rows, logged):
-    """Pair each bank row with at most one logged expense of the same amount
-    within MATCH_WINDOW_DAYS, closest date first, each side used once. Returns
-    (unmatched_bank_rows, unmatched_logged_rows)."""
+def merchant_key(description):
+    """A rough merchant identity for grouping bank rows: the description minus
+    the card-purchase boilerplate, first two words. "POS DEBIT  MTA*NYCT PAYGO
+    NEW YORK NY" and "MTA*NYCT PAYGO" both become "MTA*NYCT PAYGO"."""
+    text = re.sub(r"^(POS DEBIT|CARD PURCHASE( WITH PIN)?|RECURRING CARD PURCHASE)\s+", "", description.upper())
+    return " ".join(text.split()[:2])
+
+
+def _days_apart(logged_date, bank_date):
+    return abs((datetime.strptime(logged_date, "%Y-%m-%d").date() - bank_date).days)
+
+
+def pair_up(bank_rows, logged):
+    """Pair bank rows with logged expenses, each used once. Returns
+    (pairs, unmatched_bank_rows, unmatched_logged_rows), where each pair is
+    (the logged expense, [the bank rows it covers]).
+
+    Pass 1 is one-to-one: same amount, within MATCH_WINDOW_DAYS, closest date
+    first. Pass 2 handles one logged entry covering several bank charges —
+    a subway round trip logged as $6 is two $3 swipes on the statement — by
+    finding 2 or 3 leftover rows from the same merchant that add up to it."""
     free = list(logged)
-    unmatched_bank = []
+    unmatched_bank, pairs = [], []
     for row in sorted(bank_rows, key=lambda r: r["date"]):
         best = None
         for e in free:
             if abs(e["amount"] - abs(row["amount"])) > 0.005:
                 continue
-            gap = abs((datetime.strptime(e["date"], "%Y-%m-%d").date() - row["date"]).days)
+            gap = _days_apart(e["date"], row["date"])
             if gap <= MATCH_WINDOW_DAYS and (best is None or gap < best[0]):
                 best = (gap, e)
         if best:
             free.remove(best[1])
+            pairs.append((best[1], [row]))
         else:
             unmatched_bank.append(row)
+
+    for e in sorted(free, key=lambda e: e["date"]):
+        nearby = [r for r in unmatched_bank if _days_apart(e["date"], r["date"]) <= MATCH_WINDOW_DAYS]
+        by_merchant = {}
+        for r in nearby:
+            by_merchant.setdefault(merchant_key(r["description"]), []).append(r)
+        best = None
+        for group in by_merchant.values():
+            for size in (2, 3):
+                for combo in itertools.combinations(group, size):
+                    if abs(sum(abs(r["amount"]) for r in combo) - e["amount"]) > 0.005:
+                        continue
+                    spread = sum(_days_apart(e["date"], r["date"]) for r in combo)
+                    if best is None or spread < best[0]:
+                        best = (spread, combo)
+        if best:
+            free.remove(e)
+            pairs.append((e, list(best[1])))
+            for r in best[1]:
+                unmatched_bank.remove(r)
+    return pairs, unmatched_bank, free
+
+
+def _match(bank_rows, logged):
+    """pair_up without the pairs: (unmatched_bank_rows, unmatched_logged_rows)."""
+    _, unmatched_bank, free = pair_up(bank_rows, logged)
     return unmatched_bank, free
 
 

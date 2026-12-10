@@ -26,7 +26,7 @@ function currentMonthKey() {
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }
 
-const chartMonthSelect = document.getElementById("category-month-select");
+const chartMonthSelect = document.getElementById("home-month-select");
 const chartCard = document.querySelector(".chart-card");
 const chartSvg = document.getElementById("category-chart");
 const chartEmpty = document.getElementById("category-chart-empty");
@@ -206,26 +206,9 @@ function refreshCategoryViews() {
     renderLifetimeList();
 }
 
-async function initCategoryMonthPicker() {
-    if (!chartMonthSelect) return renderCategoryChart(currentMonthKey());
-    chartMonthSelect.addEventListener("change", () => renderCategoryChart(chartMonthSelect.value));
-    try {
-        const res = await fetch("/api/available-months");
-        const months = await res.json();
-        months.forEach((key, i) => {
-            const option = document.createElement("option");
-            option.value = key;
-            option.textContent = monthLabel(key);
-            option.selected = i === 0;
-            chartMonthSelect.appendChild(option);
-        });
-        renderCategoryChart(chartMonthSelect.value);
-    } catch (err) {
-        renderCategoryChart(currentMonthKey());
-    }
-}
-
-initCategoryMonthPicker();
+// The month comes from the switch at the top of Home; changing it reloads the
+// page for that month (see script.js), so this just draws the selected one.
+renderCategoryChart(chartMonthSelect ? chartMonthSelect.value : currentMonthKey());
 renderLifetimeList();
 
 // "Highest spend" and "This month vs last month" live as quick-action chips

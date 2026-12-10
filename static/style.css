@@ -992,7 +992,8 @@ select.edit-input {
 /* Inside a label the input is in a column, so the row-sized flex basis the
    other card inputs use would turn into a height. */
 .card-form .field input[type="text"],
-.card-form .field input[type="number"] {
+.card-form .field input[type="number"],
+.card-form .field select {
     flex: none;
     width: 100%;
 }
@@ -1006,4 +1007,133 @@ select.edit-input {
     font-size: 0.7rem;
     font-weight: 700;
     vertical-align: middle;
+}
+
+/* ---------- Bank inbox ---------- */
+
+.inbox {
+    margin-bottom: 8px;
+}
+
+.inbox-count {
+    color: var(--strawberry);
+}
+
+.inbox-item {
+    background: var(--cream-card);
+    border-radius: 14px;
+    padding: 12px 14px;
+    margin-bottom: 8px;
+}
+
+.inbox-top {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
+.inbox-date {
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+}
+
+.inbox-name {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.inbox-amount {
+    color: var(--strawberry);
+    white-space: nowrap;
+}
+
+.inbox-amount--in {
+    color: var(--mint-dark);
+}
+
+.inbox-tag {
+    padding: 0 8px;
+    border-radius: 999px;
+    background: var(--strawberry-light);
+    font-size: 0.7rem;
+}
+
+.inbox-suggestion {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+}
+
+.inbox-form {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.inbox-form input[type="text"] {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 12px;
+}
+
+.inbox-form .btn-cute {
+    padding: 8px 18px;
+}
+
+.inbox-options {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    font-size: 0.8rem;
+}
+
+.inbox-options select {
+    max-width: 100%;
+}
+
+.inbox-check {
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+#plaid-link-btn {
+    margin-top: 8px;
+}
+
+/* ---------- Home month switch ---------- */
+
+.month-switch {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin-bottom: 14px;
+}
+
+.month-switch select {
+    font-size: 1.05rem;
+    padding: 6px 14px;
+}
+
+.month-switch .chip-btn {
+    font-size: 1.1rem;
+    padding: 4px 14px;
+}
+
+.month-switch .chip-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+    transform: none;
+    box-shadow: none;
+}
+
+.cell-date input.edit-input {
+    min-width: 120px;
 }

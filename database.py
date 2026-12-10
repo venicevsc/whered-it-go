@@ -163,6 +163,62 @@ def init_db():
             END $$
         """)
 
+        # Live bank link (Plaid). access_token_enc is the Plaid access token,
+        # encrypted by plaid_client before it ever reaches this file.
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS plaid_items (
+                id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+                item_id TEXT NOT NULL UNIQUE,
+                access_token_enc TEXT NOT NULL,
+                institution TEXT,
+                import_from TEXT,
+                cursor TEXT,
+                last_synced TIMESTAMPTZ,
+                needs_relink BOOLEAN NOT NULL DEFAULT false,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+        """)
+        cur.execute("ALTER TABLE plaid_items ADD COLUMN IF NOT EXISTS import_from TEXT")
+        cur.execute("CREATE INDEX IF NOT EXISTS plaid_items_user_idx ON plaid_items (user_id)")
+
+        # The inbox: what the bank reported, waiting for you to say what it was.
+        # `amount` keeps Plaid's sign (positive = money out). status is 'new'
+        # (waiting), 'logged' (became an expense), 'matched' (you'd already logged
+        # it by hand) or 'ignored'.
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS bank_transactions (
+                id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+                item_id TEXT NOT NULL,
+                plaid_id TEXT NOT NULL,
+                account_kind TEXT NOT NULL DEFAULT 'cash',
+                date TEXT NOT NULL,
+                name TEXT NOT NULL,
+                amount REAL NOT NULL,
+                status TEXT NOT NULL DEFAULT 'new',
+                expense_id INTEGER REFERENCES expenses(id) ON DELETE SET NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                UNIQUE (user_id, plaid_id)
+            )
+        """)
+
+        # "Brewpunk is London Fog": a remembered label for a merchant. With
+        # auto = true, new charges from it are logged without asking.
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS merchant_rules (
+                id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+                pattern TEXT NOT NULL,
+                label TEXT NOT NULL,
+                category TEXT NOT NULL,
+                subcategory TEXT,
+                auto BOOLEAN NOT NULL DEFAULT false,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                UNIQUE (user_id, pattern)
+            )
+        """)
+
         # Supabase exposes the public schema over its REST API, where the
         # publishable/anon key (which isn't a secret) is enough to reach any
         # table that doesn't have row level security. With RLS on and no
@@ -174,13 +230,16 @@ def init_db():
         cur.execute("ALTER TABLE budgets ENABLE ROW LEVEL SECURITY")
         cur.execute("ALTER TABLE card_transactions ENABLE ROW LEVEL SECURITY")
         cur.execute("ALTER TABLE card_settings ENABLE ROW LEVEL SECURITY")
+        cur.execute("ALTER TABLE plaid_items ENABLE ROW LEVEL SECURITY")
+        cur.execute("ALTER TABLE bank_transactions ENABLE ROW LEVEL SECURITY")
+        cur.execute("ALTER TABLE merchant_rules ENABLE ROW LEVEL SECURITY")
     conn.close()
 
 
 def add_expense(user_id, raw_input, amount, category, description, merchant, type='expense',
                 date=None, subcategory=None, purpose=None, purpose_category=None, account='cash'):
-    """Insert one expense row for this user. `date` defaults to today if not given;
-    `account` is 'cash' or 'card'."""
+    """Insert one expense row for this user and return its id. `date` defaults
+    to today if not given; `account` is 'cash' or 'card'."""
     if date is None:
         date = datetime.now().strftime("%Y-%m-%d")
 
@@ -190,27 +249,42 @@ def add_expense(user_id, raw_input, amount, category, description, merchant, typ
             """INSERT INTO expenses
                (user_id, raw_input, amount, description, type, category, subcategory,
                 merchant, purpose, purpose_category, reimbursed_amount, date, created_at, account)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, %s, %s, %s)""",
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, %s, %s, %s)
+               RETURNING id""",
             (user_id, raw_input, amount, description, type, category, subcategory,
              merchant, purpose, purpose_category, date, datetime.now().isoformat(), account),
         )
+        new_id = cur.fetchone()[0]
     conn.close()
+    return new_id
 
 
-def update_expense(user_id, expense_id, category, subcategory, merchant, description):
-    """Edit the label fields of one expense (no AI involved). Amount, date and
-    type are deliberately not editable here — those change the money, not the
-    labels. Returns False if the row doesn't exist or isn't this user's."""
+def update_expense(user_id, expense_id, category, subcategory, merchant, description, date=None):
+    """Edit one expense's labels and, optionally, its date (no AI involved).
+    Amount and type are deliberately not editable here — those change the
+    money, not the labels. Returns False if the row doesn't exist or isn't
+    this user's."""
     conn = get_connection()
     with conn, conn.cursor() as cur:
         cur.execute(
-            """UPDATE expenses SET category = %s, subcategory = %s, merchant = %s, description = %s
+            """UPDATE expenses SET category = %s, subcategory = %s, merchant = %s, description = %s,
+                                   date = COALESCE(%s, date)
                WHERE id = %s AND user_id = %s""",
-            (category, subcategory, merchant, description, expense_id, user_id),
+            (category, subcategory, merchant, description, date, expense_id, user_id),
         )
         updated = cur.rowcount > 0
     conn.close()
     return updated
+
+
+def get_expense(user_id, expense_id):
+    """One expense row as a dict, or None if it isn't this user's."""
+    conn = get_connection()
+    with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+        cur.execute("SELECT * FROM expenses WHERE id = %s AND user_id = %s", (expense_id, user_id))
+        row = cur.fetchone()
+    conn.close()
+    return dict(row) if row else None
 
 
 def delete_expense(user_id, expense_id):
@@ -468,4 +542,222 @@ def set_card_settings(user_id, card_name, monthly_budget, due_day):
                SET card_name = EXCLUDED.card_name, monthly_budget = EXCLUDED.monthly_budget, due_day = EXCLUDED.due_day""",
             (user_id, card_name, monthly_budget, due_day),
         )
+    conn.close()
+
+
+# ---------- Live bank link (Plaid) ----------
+
+def add_plaid_item(user_id, item_id, access_token_enc, institution, import_from=None):
+    """`import_from` ("YYYY-MM-DD") is the earliest charge date we'll bring in."""
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO plaid_items (user_id, item_id, access_token_enc, institution, import_from)
+               VALUES (%s, %s, %s, %s, %s)""",
+            (user_id, item_id, access_token_enc, institution, import_from),
+        )
+    conn.close()
+
+
+def get_plaid_items(user_id):
+    conn = get_connection()
+    with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+        cur.execute(
+            """SELECT item_id, access_token_enc, institution, import_from, cursor, last_synced, needs_relink
+               FROM plaid_items WHERE user_id = %s ORDER BY id""",
+            (user_id,),
+        )
+        rows = [dict(r) for r in cur.fetchall()]
+    conn.close()
+    return rows
+
+
+def save_item_sync(user_id, item_id, cursor):
+    """Remember how far we've read (Plaid's cursor) and when."""
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute(
+            "UPDATE plaid_items SET cursor = %s, last_synced = now(), needs_relink = false "
+            "WHERE user_id = %s AND item_id = %s",
+            (cursor, user_id, item_id),
+        )
+    conn.close()
+
+
+def set_item_import_from(user_id, item_id, import_from, reset_cursor=False):
+    """Change how far back a bank imports. Going earlier needs `reset_cursor` so
+    the next sync re-reads history (rows we already have are skipped)."""
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute(
+            "UPDATE plaid_items SET import_from = %s, cursor = CASE WHEN %s THEN NULL ELSE cursor END, "
+            "last_synced = CASE WHEN %s THEN NULL ELSE last_synced END "
+            "WHERE user_id = %s AND item_id = %s",
+            (import_from, reset_cursor, reset_cursor, user_id, item_id),
+        )
+        changed = cur.rowcount > 0
+        if changed:  # whatever is still waiting from before the new start is no longer wanted
+            cur.execute(
+                "DELETE FROM bank_transactions WHERE user_id = %s AND item_id = %s AND status = 'new' AND date < %s",
+                (user_id, item_id, import_from),
+            )
+    conn.close()
+    return changed
+
+
+def set_item_needs_relink(user_id, item_id, needs_relink):
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute(
+            "UPDATE plaid_items SET needs_relink = %s WHERE user_id = %s AND item_id = %s",
+            (needs_relink, user_id, item_id),
+        )
+    conn.close()
+
+
+def delete_plaid_item(user_id, item_id):
+    """Unlink a bank here: its inbox rows go too, but expenses you logged from
+    them stay."""
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM bank_transactions WHERE user_id = %s AND item_id = %s", (user_id, item_id))
+        cur.execute("DELETE FROM plaid_items WHERE user_id = %s AND item_id = %s", (user_id, item_id))
+    conn.close()
+
+
+def add_bank_transactions(user_id, item_id, rows):
+    """Insert newly reported transactions (rows: dicts with plaid_id,
+    account_kind, date, name, amount). Ones we already have are skipped.
+    Returns the inserted rows' ids."""
+    ids = []
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        for r in rows:
+            cur.execute(
+                """INSERT INTO bank_transactions (user_id, item_id, plaid_id, account_kind, date, name, amount)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (user_id, plaid_id) DO NOTHING RETURNING id""",
+                (user_id, item_id, r["plaid_id"], r["account_kind"], r["date"], r["name"], r["amount"]),
+            )
+            row = cur.fetchone()
+            if row:
+                ids.append(row[0])
+    conn.close()
+    return ids
+
+
+def update_bank_transactions(user_id, rows):
+    """Apply the bank's corrections to rows still waiting in the inbox."""
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        for r in rows:
+            cur.execute(
+                """UPDATE bank_transactions SET date = %s, name = %s, amount = %s
+                   WHERE user_id = %s AND plaid_id = %s AND status = 'new'""",
+                (r["date"], r["name"], r["amount"], user_id, r["plaid_id"]),
+            )
+    conn.close()
+
+
+def remove_bank_transactions(user_id, plaid_ids):
+    """The bank withdrew these (a pending charge that posted under a new id,
+    say). Only rows still waiting are dropped."""
+    if not plaid_ids:
+        return
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute(
+            "DELETE FROM bank_transactions WHERE user_id = %s AND status = 'new' AND plaid_id = ANY(%s)",
+            (user_id, list(plaid_ids)),
+        )
+    conn.close()
+
+
+def get_bank_transactions(user_id, status="new"):
+    conn = get_connection()
+    with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+        cur.execute(
+            """SELECT id, item_id, plaid_id, account_kind, date, name, amount, status, expense_id
+               FROM bank_transactions WHERE user_id = %s AND status = %s ORDER BY date DESC, id DESC""",
+            (user_id, status),
+        )
+        rows = [dict(r) for r in cur.fetchall()]
+    conn.close()
+    return rows
+
+
+def get_bank_transaction(user_id, txn_id):
+    conn = get_connection()
+    with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+        cur.execute(
+            """SELECT id, item_id, plaid_id, account_kind, date, name, amount, status, expense_id
+               FROM bank_transactions WHERE user_id = %s AND id = %s""",
+            (user_id, txn_id),
+        )
+        row = cur.fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def get_linked_expense_ids(user_id):
+    """Expenses already claimed by a bank transaction, so one hand-logged
+    entry never absorbs two different charges."""
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT DISTINCT expense_id FROM bank_transactions WHERE user_id = %s AND expense_id IS NOT NULL",
+            (user_id,),
+        )
+        ids = {r[0] for r in cur.fetchall()}
+    conn.close()
+    return ids
+
+
+def set_bank_transaction_status(user_id, txn_ids, status, expense_id=None):
+    """Move inbox rows to a new status. Only rows still 'new' can be moved, so
+    a double click can't log the same charge twice. Returns how many moved."""
+    if not txn_ids:
+        return 0
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute(
+            """UPDATE bank_transactions SET status = %s, expense_id = %s
+               WHERE user_id = %s AND id = ANY(%s) AND status = 'new'""",
+            (status, expense_id, user_id, list(txn_ids)),
+        )
+        moved = cur.rowcount
+    conn.close()
+    return moved
+
+
+def get_merchant_rules(user_id):
+    conn = get_connection()
+    with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+        cur.execute(
+            "SELECT pattern, label, category, subcategory, auto FROM merchant_rules WHERE user_id = %s",
+            (user_id,),
+        )
+        rows = [dict(r) for r in cur.fetchall()]
+    conn.close()
+    return rows
+
+
+def set_merchant_rule(user_id, pattern, label, category, subcategory, auto):
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO merchant_rules (user_id, pattern, label, category, subcategory, auto)
+               VALUES (%s, %s, %s, %s, %s, %s)
+               ON CONFLICT (user_id, pattern) DO UPDATE
+               SET label = EXCLUDED.label, category = EXCLUDED.category,
+                   subcategory = EXCLUDED.subcategory, auto = EXCLUDED.auto""",
+            (user_id, pattern, label, category, subcategory, auto),
+        )
+    conn.close()
+
+
+def delete_merchant_rule(user_id, pattern):
+    conn = get_connection()
+    with conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM merchant_rules WHERE user_id = %s AND pattern = %s", (user_id, pattern))
     conn.close()

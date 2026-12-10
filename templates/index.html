@@ -9,14 +9,14 @@
     <link href="https://fonts.googleapis.com/css2?family=Comic+Neue:wght@400;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body>
+<body data-income-categories="{{ income_categories|join(',') }}">
     {# One expense row, used by both the Recent list and the per-month lists. #}
     {% macro expense_row(e) %}
-    <tr class="{{ 'income-row' if e.type == 'income' else '' }}" data-id="{{ e.id }}"
+    <tr class="{{ 'income-row' if e.type == 'income' else '' }}" data-id="{{ e.id }}" data-type="{{ e.type }}"
         data-category="{{ e.category }}" data-subcategory="{{ e.subcategory or '' }}"
         data-merchant="{{ e.merchant or '' }}" data-description="{{ e.description or '' }}"
-        data-purpose="{{ e.purpose or '' }}">
-        <td>{{ e.date[5:] }}</td>
+        data-purpose="{{ e.purpose or '' }}" data-date="{{ e.date }}">
+        <td class="cell-date">{{ e.date[5:] }}</td>
         <td class="cell-merchant">{{ e.merchant or "—" }}{% if e.account == 'card' %}<span class="card-tag">card</span>{% endif %}</td>
         <td class="cell-category">{{ e.category }}{% if e.subcategory %}<span class="sub-tag">· {{ e.subcategory }}</span>{% endif %}</td>
         <td class="cell-description">{{ e.description or "—" }}{% if e.purpose %}<span class="purpose-tag">→ {{ e.purpose }}</span>{% endif %}</td>
@@ -54,27 +54,44 @@
 
     <div class="page">
         <section class="tab-panel" data-tab-panel="home">
+            <div class="month-switch">
+                <button type="button" class="chip-btn" id="month-prev" aria-label="Earlier month">‹</button>
+                <select id="home-month-select" aria-label="Month" data-current="{{ selected_month }}">
+                    {% for key, label in month_options %}
+                    <option value="{{ key }}"{% if key == selected_month %} selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+                <button type="button" class="chip-btn" id="month-next" aria-label="Later month">›</button>
+            </div>
+
             <div class="summary-row">
                 <div class="stat-tile">
                     <p class="stat-tile-label">Balance</p>
                     <p class="stat-tile-value">${{ "%.2f"|format(balance) }}</p>
                 </div>
                 <div class="stat-tile">
-                    <p class="stat-tile-label">Expenses ({{ current_month_label }})</p>
+                    <p class="stat-tile-label">Expenses ({{ selected_month_label }})</p>
                     <p class="stat-tile-value stat-tile-value--spend">${{ "%.2f"|format(spent_this_month) }}</p>
                 </div>
             </div>
 
-            <form id="add-form" class="entry-form">
+            <section id="inbox-section" class="inbox" hidden>
+                <div class="section-heading-row">
+                    <h2 class="section-heading">Bank inbox <span id="inbox-count" class="inbox-count"></span></h2>
+                    <button type="button" id="inbox-sync-btn" class="chip-btn">Sync</button>
+                </div>
+                <p id="inbox-message" class="hint"></p>
+                <div id="inbox-list"></div>
+            </section>
+
+            <form id="add-form" class="entry-form card-form">
                 <input type="text" id="expense-input" placeholder='e.g. "$50 dinner at Soothr"' autocomplete="off" required>
+                <input type="date" id="expense-date" value="{{ default_add_date }}" aria-label="Date of this expense">
                 <button type="submit" class="btn-cute">Add</button>
             </form>
             <p id="status-message"></p>
 
-            <div class="section-heading-row">
-                <h2 class="section-heading">Spending by Category</h2>
-                <select id="category-month-select" aria-label="Month"></select>
-            </div>
+            <h2 class="section-heading">Spending by Category</h2>
             <div class="chart-card">
                 <p id="category-chart-empty" class="chart-empty" hidden></p>
                 <svg id="category-chart" role="img" aria-label="Spending by category"></svg>
@@ -85,9 +102,14 @@
             </div>
 
             <div class="section-heading-row">
-                <h2 class="section-heading">Recent Expenses</h2>
+                <h2 class="section-heading">{{ selected_month_label }}</h2>
                 <button type="button" class="chip-btn edit-toggle">Edit</button>
             </div>
+            {% if month_expense_count > month_cap %}
+            <p class="hint">Showing the latest {{ month_cap }} of {{ month_expense_count }} — the rest are under Details.</p>
+            {% elif month_expense_count == 0 %}
+            <p class="hint">Nothing logged in {{ selected_month_label }} yet.</p>
+            {% endif %}
             <div class="history">
                 <table>
                     <thead>
@@ -205,6 +227,14 @@
         </section>
 
         <section class="tab-panel" data-tab-panel="settings" hidden>
+            <h2 class="section-heading">Live bank link</h2>
+            <p class="hint" id="plaid-hint"></p>
+            <div id="plaid-banks" class="categories-manager"></div>
+            <button type="button" id="plaid-link-btn" class="btn-cute">Link a bank</button>
+            <p id="plaid-status"></p>
+            <h2 class="section-heading">Remembered merchants</h2>
+            <ul id="rules-list" class="insight-list"></ul>
+
             <h2 class="section-heading">Reconcile with Chase</h2>
             <p class="hint">Missing money? Upload a Chase statement PDF or an account-activity CSV and I'll show what's on it that isn't in your tracker. The file is read once and not stored. Free — no AI.</p>
             <form id="reconcile-form" class="entry-form card-form card-form--labeled">
@@ -300,5 +330,6 @@
     <script src="{{ url_for('static', filename='edit.js') }}"></script>
     <script src="{{ url_for('static', filename='card.js') }}"></script>
     <script src="{{ url_for('static', filename='reconcile.js') }}"></script>
+    <script src="{{ url_for('static', filename='inbox.js') }}"></script>
 </body>
 </html>

@@ -17,7 +17,7 @@ form.addEventListener("submit", async (e) => {
         const res = await fetch("/add", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text }),
+            body: JSON.stringify({ text, date: document.getElementById("expense-date").value }),
         });
         const data = await res.json();
 
@@ -120,4 +120,31 @@ if (pageHeader) {
     window.addEventListener("scroll", () => {
         pageHeader.classList.toggle("is-compact", window.scrollY > SHRINK_AFTER_PX);
     });
+}
+
+// Home month switch: ‹ › and the dropdown reload Home for that month. The
+// current month is the default, so it needs no ?month= in the address.
+const monthSelect = document.getElementById("home-month-select");
+if (monthSelect) {
+    const goToMonth = (key) => {
+        const url = new URL(window.location.href);
+        if (key === currentMonthKeyForSwitch()) url.searchParams.delete("month");
+        else url.searchParams.set("month", key);
+        window.location.href = url.toString();
+    };
+    const step = (direction) => {
+        // options run newest first, so "earlier" is the next option down
+        const next = monthSelect.options[monthSelect.selectedIndex + direction];
+        if (next) goToMonth(next.value);
+    };
+    monthSelect.addEventListener("change", () => goToMonth(monthSelect.value));
+    document.getElementById("month-prev").addEventListener("click", () => step(1));
+    document.getElementById("month-next").addEventListener("click", () => step(-1));
+    document.getElementById("month-prev").disabled = monthSelect.selectedIndex >= monthSelect.options.length - 1;
+    document.getElementById("month-next").disabled = monthSelect.selectedIndex <= 0;
+}
+
+function currentMonthKeyForSwitch() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 }

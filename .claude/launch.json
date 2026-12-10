@@ -6,6 +6,12 @@
       "runtimeExecutable": "python",
       "runtimeArgs": ["app.py"],
       "port": 5000
+    },
+    {
+      "name": "thai-mixer",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["C:/Users/sinar/Downloads/thai-mixer/app.py"],
+      "port": 5050
     }
   ]
 }

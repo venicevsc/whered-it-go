@@ -6,7 +6,7 @@ data back.
 
 import os
 from collections import OrderedDict
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from dotenv import load_dotenv
 load_dotenv()  # loads .env if present, before anything below reads os.environ
@@ -18,6 +18,7 @@ import categorize
 import chatbot
 import analytics
 import auth
+import plaid_client
 import reconcile
 
 app = Flask(__name__)
@@ -44,6 +45,13 @@ def signup():
     session["user_id"] = user_id
     session["user_email"] = email
     return redirect(url_for("index"))
+
+
+@app.route("/healthz")
+def healthz():
+    """Always-200 ping with no login and no database access, for an uptime
+    pinger to hit every few minutes so Render's free tier never goes idle."""
+    return "ok"
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -111,17 +119,38 @@ def index():
     user_id = auth.current_user_id()
     expenses = database.get_all_expenses(user_id)
     balance = database.get_balance(user_id)
-    spent_this_month = analytics.get_month_comparison(user_id)["current_total"]
+
+    # Home works on one month at a time (?month=YYYY-MM; default this month).
+    today = datetime.now().date()
+    current_key = today.strftime("%Y-%m")
+    selected = _month_arg() or current_key
+    selected_start = datetime.strptime(selected, "%Y-%m").date()
+    month_expenses = [e for e in expenses if e["date"][:7] == selected]
+    month_cap = 15
+    next_month_start = (selected_start.replace(day=28) + timedelta(days=4)).replace(day=1)
+    # New entries default to today, or to the month's last day when looking back.
+    default_add_date = today if selected == current_key else next_month_start - timedelta(days=1)
+    spent_in_month = sum(v["total"] for v in analytics.get_category_spending(user_id, selected).values())
+    months = [(key, datetime.strptime(key, "%Y-%m").strftime("%B %Y")) for key in analytics.get_available_months(user_id)]
+    if selected not in dict(months):
+        months = sorted(months + [(selected, selected_start.strftime("%B %Y"))], reverse=True)
+
     return render_template(
         "index.html",
         expenses=expenses,
-        recent_expenses=expenses[:5],
+        recent_expenses=month_expenses[:month_cap],
+        month_expense_count=len(month_expenses),
+        month_cap=month_cap,
         expenses_by_month=_group_by_month(expenses),
         balance=balance,
-        spent_this_month=spent_this_month,
+        spent_this_month=spent_in_month,
+        income_categories=categorize.INCOME_CATEGORIES,
+        selected_month=selected,
+        selected_month_label=selected_start.strftime("%B %Y"),
+        month_options=months,
+        default_add_date=default_add_date.isoformat(),
         activity_costs=analytics.get_activity_costs(user_id),
         categories=database.get_categories(user_id),
-        current_month_label=datetime.now().strftime("%B"),
         user_email=session.get("user_email"),
     )
 
@@ -342,23 +371,37 @@ def api_budget_breakdown(category):
 @app.route("/api/expenses/<int:expense_id>", methods=["PATCH"])
 @auth.login_required_api
 def api_update_expense(expense_id):
-    """Edit an expense's category, subcategory, merchant and description.
-    A plain database update — no AI call, no cost."""
+    """Edit an expense's category, subcategory, merchant, description and
+    date. A plain database update — no AI call, no cost."""
     user_id = auth.current_user_id()
     body = request.json or {}
     category = (body.get("category") or "").strip()
     subcategory = (body.get("subcategory") or "").strip() or None
     merchant = (body.get("merchant") or "").strip() or None
     description = (body.get("description") or "").strip() or None
+    date = (body.get("date") or "").strip() or None
+    if date:
+        try:
+            datetime.strptime(date, "%Y-%m-%d")
+        except ValueError:
+            return jsonify({"error": "Date must look like 2026-10-02"}), 400
 
-    taxonomy = database.get_categories(user_id)
-    if category not in taxonomy:
-        return jsonify({"error": f'Unknown category "{category}"'}), 400
-    if subcategory and subcategory not in taxonomy[category]["subcategories"]:
-        return jsonify({"error": f"{subcategory} isn't a subcategory of {category}"}), 400
-
-    if not database.update_expense(user_id, expense_id, category, subcategory, merchant, description):
+    expense = database.get_expense(user_id, expense_id)
+    if not expense:
         return jsonify({"error": "Not found"}), 404
+
+    if expense["type"] == "income":     # money in has its own short category list
+        if category not in categorize.INCOME_CATEGORIES:
+            return jsonify({"error": f"Money in is one of: {', '.join(categorize.INCOME_CATEGORIES)}"}), 400
+        subcategory = None
+    else:
+        taxonomy = database.get_categories(user_id)
+        if category not in taxonomy:
+            return jsonify({"error": f'Unknown category "{category}"'}), 400
+        if subcategory and subcategory not in taxonomy[category]["subcategories"]:
+            return jsonify({"error": f"{subcategory} isn't a subcategory of {category}"}), 400
+
+    database.update_expense(user_id, expense_id, category, subcategory, merchant, description, date=date)
     return jsonify({"success": True})
 
 
@@ -447,6 +490,130 @@ def api_reconcile_add():
         category=category, description=None, merchant=description, type=kind,
         date=body["date"], account=account,
     )
+    return jsonify({"success": True})
+
+
+# ---------- Live bank link (Plaid) and the inbox ----------
+
+@app.route("/api/plaid/status")
+@auth.login_required_api
+def api_plaid_status():
+    user_id = auth.current_user_id()
+    banks = [
+        {"item_id": b["item_id"], "institution": b["institution"], "needs_relink": b["needs_relink"],
+         "import_from": b["import_from"],
+         "last_synced": b["last_synced"].isoformat() if b["last_synced"] else None}
+        for b in database.get_plaid_items(user_id)
+    ]
+    rules = [{k: r[k] for k in ("pattern", "label", "category", "auto")} for r in database.get_merchant_rules(user_id)]
+    return jsonify({"configured": plaid_client.configured(), "environment": plaid_client.environment(),
+                    "banks": banks, "rules": rules})
+
+
+def _plaid_call(fn, *args):
+    """Run a Plaid action, turning Plaid trouble into a clean JSON error."""
+    if not plaid_client.configured():
+        return jsonify({"error": "Plaid isn't set up on this server yet"}), 400
+    try:
+        return jsonify(fn(*args))
+    except plaid_client.PlaidError as e:
+        return jsonify({"error": str(e)}), 502
+
+
+@app.route("/api/plaid/link-token", methods=["POST"])
+@auth.login_required_api
+def api_plaid_link_token():
+    return _plaid_call(lambda uid: {"link_token": plaid_client.create_link_token(uid)}, auth.current_user_id())
+
+
+@app.route("/api/plaid/exchange", methods=["POST"])
+@auth.login_required_api
+def api_plaid_exchange():
+    body = request.json or {}
+    public_token = (body.get("public_token") or "").strip()
+    if not public_token:
+        return jsonify({"error": "Missing public_token"}), 400
+    institution = (body.get("institution") or "").strip()[:80] or None
+    return _plaid_call(plaid_client.link_bank, auth.current_user_id(), public_token, institution)
+
+
+@app.route("/api/plaid/sync", methods=["POST"])
+@auth.login_required_api
+def api_plaid_sync():
+    return _plaid_call(lambda uid: plaid_client.sync_user(uid, force=True), auth.current_user_id())
+
+
+@app.route("/api/plaid/import-from", methods=["POST"])
+@auth.login_required_api
+def api_plaid_import_from():
+    body = request.json or {}
+    try:
+        return _plaid_call(plaid_client.set_import_from, auth.current_user_id(),
+                           (body.get("item_id") or "").strip(), (body.get("date") or "").strip())
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except LookupError as e:
+        return jsonify({"error": str(e)}), 404
+
+
+@app.route("/api/plaid/unlink", methods=["POST"])
+@auth.login_required_api
+def api_plaid_unlink():
+    item_id = ((request.json or {}).get("item_id") or "").strip()
+    return _plaid_call(lambda uid: {"success": plaid_client.unlink_bank(uid, item_id)}, auth.current_user_id())
+
+
+@app.route("/api/inbox")
+@auth.login_required_api
+def api_inbox():
+    """What the bank reported that's waiting for a label. Opening it also
+    pulls anything new (at most every 15 minutes), so it feels live."""
+    user_id = auth.current_user_id()
+    errors = []
+    banks = database.get_plaid_items(user_id) if plaid_client.configured() else []
+    if banks:
+        try:
+            errors = plaid_client.sync_user(user_id)["errors"]
+        except plaid_client.PlaidError as e:
+            errors = [str(e)]
+    import categorize
+    return jsonify({"linked": bool(banks), "rows": plaid_client.inbox(user_id), "errors": errors,
+                    "income_categories": categorize.INCOME_CATEGORIES})
+
+
+@app.route("/api/inbox/<int:txn_id>/log", methods=["POST"])
+@auth.login_required_api
+def api_inbox_log(txn_id):
+    """Log one inbox row. `note` ("london fog") goes through the AI parser;
+    picking a `category` instead is free."""
+    body = request.json or {}
+    try:
+        fields = plaid_client.log_inbox_item(
+            auth.current_user_id(), txn_id, note=body.get("note"), category=(body.get("category") or "").strip() or None,
+            subcategory=(body.get("subcategory") or "").strip() or None,
+            remember=bool(body.get("remember")), auto=bool(body.get("auto")),
+        )
+    except LookupError as e:
+        return jsonify({"error": str(e)}), 409
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": f"Couldn't read that: {e}"}), 400
+    return jsonify({"success": True, "logged": fields})
+
+
+@app.route("/api/inbox/<int:txn_id>/ignore", methods=["POST"])
+@auth.login_required_api
+def api_inbox_ignore(txn_id):
+    if not plaid_client.ignore_inbox_item(auth.current_user_id(), txn_id):
+        return jsonify({"error": "That one is already handled"}), 409
+    return jsonify({"success": True})
+
+
+@app.route("/api/rules/delete", methods=["POST"])
+@auth.login_required_api
+def api_delete_rule():
+    database.delete_merchant_rule(auth.current_user_id(), (request.json or {}).get("pattern") or "")
     return jsonify({"success": True})
 
 
